@@ -172,6 +172,8 @@ public static class RelayRunner
         finally { try { File.Delete(tmp); } catch (IOException) { } }
     }
 
+    static string Esc(string x) => x.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", " ");
+
     static string Report(RelayBank bank, List<RelayTrialRec> trials, double spent, double elapsed, int skippedMem, string solvedBy)
     {
         var sb = new StringBuilder("{");
@@ -180,7 +182,7 @@ public static class RelayRunner
         {
             var t = trials[i];
             if (i > 0) sb.Append(',');
-            sb.Append(CultureInfo.InvariantCulture, $"{{\"board\":{t.Board},\"from\":\"{t.From}\",\"on\":{t.On},\"walls\":{(t.Walls ? "true" : "false")},\"att\":{t.Att},\"at_s\":{t.At:F2},\"slice_s\":{t.Slice:F2},\"wall_s\":{t.Wall:F3},\"end\":\"{t.End}\",\"lane\":\"{t.Lane}\",\"peak_mb\":{t.PeakMB:F1}{(t.Back ? ",\"back\":true" : "")}}}");
+            sb.Append(CultureInfo.InvariantCulture, $"{{\"board\":{t.Board},\"from\":\"{t.From}\",\"on\":{t.On},\"walls\":{(t.Walls ? "true" : "false")},\"att\":{t.Att},\"at_s\":{t.At:F2},\"slice_s\":{t.Slice:F2},\"wall_s\":{t.Wall:F3},\"end\":\"{Esc(t.End)}\",\"lane\":\"{Esc(t.Lane)}\",\"peak_mb\":{t.PeakMB:F1}{(t.Back ? ",\"back\":true" : "")}}}");
         }
         sb.Append(CultureInfo.InvariantCulture, $"],\"spent_s\":{spent:F3},\"elapsed_s\":{elapsed:F3},\"skipped_mem\":{skippedMem}");
         if (solvedBy.Length > 0) sb.Append($",\"solved_by\":\"{solvedBy}\"");

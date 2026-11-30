@@ -112,6 +112,50 @@ public class RelayTests
         Assert.Equal("", bank.BackCompose(b, "r", out why)); Assert.NotEqual("", why); // not B
     }
 
+    // A back trial end to end: B = the board after the first half of a known solution, its suffix = the second half. The child level has goals = B
+    // and -relay-end = the suffix's player cell; the portfolio solves it with the solution ending in that region, and it composes with the suffix.
+    [Theory]
+    [InlineData("Microban_155_65")]
+    [InlineData("Microban_155_31")]
+    [InlineData("SokEvo_107_55")]
+    public void BackTrial_ChildSolvesAndComposes(string level)
+    {
+        var rows = TestData.Rows(level); var lv = Level.Parse(rows);
+        var sol = FullSolver.Solve(rows, new FullOptions(), 20);
+        Assert.True(sol.Solved);
+        Span<int> dirs = [-lv.W, lv.W, -1, 1];
+        var occ = new bool[lv.Cells]; foreach (int bx0 in lv.Boxes) occ[bx0] = true;
+        int p = lv.Player; var pushes = new List<MPush>(); var cut = new List<(int[] boxes, int player, int npush)>();
+        foreach (char ch in sol.Solution)
+        {
+            int di = "udlr".IndexOf(char.ToLowerInvariant(ch)); int y = p + dirs[di];
+            if (char.IsUpper(ch)) { pushes.Add(new MPush(y, (sbyte)di)); occ[y] = false; occ[y + dirs[di]] = true; }
+            p = y;
+        }
+        int k = pushes.Count / 2;
+        // replay the first k pushes to get B and its player
+        Array.Fill(occ, false); foreach (int bx0 in lv.Boxes) occ[bx0] = true; p = lv.Player; int done = 0; string prefix = "";
+        foreach (char ch in sol.Solution)
+        {
+            if (done == k) break;
+            int di = "udlr".IndexOf(char.ToLowerInvariant(ch)); int y = p + dirs[di];
+            if (char.IsUpper(ch)) { occ[y] = false; occ[y + dirs[di]] = true; done++; }
+            p = y; prefix += ch;
+        }
+        var B = Enumerable.Range(0, lv.Cells).Where(c => occ[c]).ToArray();
+        var bank = new RelayBank(lv, rows, new RelayConfig());
+        Assert.True(bank.PostBack(B, p, pushes.Skip(k).ToArray(), 0, k, "hub-pull"));
+        var b = bank.Boards[0];
+        var r = Portfolio.Solve(b.Rows, new PortfolioOptions { MemBytes = 2048UL << 20, RelayEndCell = b.Player }, 30);
+        Assert.True(r.Solved, r.Reason);
+        Assert.Null(Verifier.CheckSolution(b.Rows, r.Solution));
+        var end = new RelayEnd(Level.Parse(b.Rows), b.Player);
+        Assert.True(end.Ok(r.Solution));
+        string full = bank.BackCompose(b, r.Solution, out string why);
+        Assert.Equal("", why);
+        Assert.Null(Verifier.CheckSolution(rows, full));
+    }
+
     // ---- the scheduler with a stub child (a shell command printing the child's JSON) ------------------------------------------------------
     static SolveResult RunStub(RelayBank bank, string childJson, double limit = 30)
     {
