@@ -181,11 +181,47 @@ xunit: `tests/Soksolv.Tests/Fa2Tests.cs` (Go golden counts for default and `old`
   room-pair score ~17% on wide levels. Go computes the room score incrementally per child (fa2rooms.go, ~600 lines, verified equal to the
   full recompute in Go itself); the C# port recomputes `festRoomsFull` per candidate — exact but the main remaining gap (todo).
 
+### The anytime lane (Go fa2lane.go, fa2stream.go; `Fa2/Fa2Lane.cs`) — the portfolio's fa2 lane, `-strategy fa2 -fa2-lane-solo`
+
+Go's portfolio does not run the plain engine: `fa2LaneRun` runs several fa2 engines on one core, alternating 1024-expansion slices on a
+`baton` (the C# `Baton`, `Macro/MacroAlt.cs`, now carries Go's slots 0..2 + stream slots, `add`/`spawn`/`maxTurns` and the memory ring):
+
+| slot | engine | plan |
+|---|---|---|
+| 0 | `v2` | fa2's own v2 plan, from t=0 |
+| 1 | `v2` on a preset | the macro lane's complete plan4 event list (`Fa2PlanBoard`, published by `Fa2PublishPlan` in `RunMacro` under Go's `fa2PublishPlan` conditions: not the alt engine, complete, packed, non-empty); started by engine 0's yield once published. `-fa2-lane-solo`: kind `p4own`, plans the default plan4 itself in baton slices (`Fa2OwnPlan4`) |
+| 2 | `fest` | Festival-style plan4 (festsink + roomsep), planned in its own slices (8192 planner expansions per slice); dropped when its list equals engine 1's (`-fa2-festplan-dedup`) |
+| 3.. | `stream:b`, `stream:bf`, `stream:fsbf` | exp-690 plan stream: sources planned in slices (b = plan4 levers BestPast/NewCell/NoNull/RevPlay/PullDead, retry plain best-first; bf = plain best-first; fsbf = Festival-style best-first), deduped by event list, then searched under the stream schedule (2,048-expansion trial, doubling rounds ordered by Hall credit; the old engines keep half the slices) |
+
+All lane engines use the wide key layout (`fa2Wide`: 12-bit packed field). Memory: one shared pool (`Baton.RingOver`: while the engines' bytes
+exceed the lane share the engine longest without improving is retired, so the last one gets everything); after a lane memory death with time
+left the lane revives once as a single plan4 engine (`Fa2P4Only`). `-fa2-lane-solo` (with `-nodes N`) bounds the lane by `N/1024` baton
+turns, which makes it deterministic and node-comparable with Go. Planner additions in `Planner4`: `Bf`, `P4Levers` (BestPast, NewCell,
+NoNull, `PopReject` = RevPlay corral filter + PullDead frozen-group filter).
+
+Parity (`bench/lane-parity.py fa2 "-fa2-lane-solo" 400000 bench/fa2lane-boards.tsv`, unpatched Go vs C#; `-nodes 400000` = 390 turns):
+
+| board | winner (Go) | nodes_expanded Go = C# | pushes |
+|---|---|---|---|
+| Sonic -3- #26 | engine 1 (p4own) | 3733 | 775 |
+| Sonic -3- #43 | stream b | 3724 | 755 |
+| Sonic -3- #18 | stream b | 4186 | 474 |
+| Frantisek Pokorny #3 | engine 1 (p4own) | 3714 | 388 |
+
+and the 24 other testdata levels at `-nodes 30000`: 24/24 identical solved / nodes_expanded / pushes (unsolved ones stop on the same turn count).
+The plain engine does not solve Sonic #18 within the lane's 4186 expansions (xunit); Go's plain `-strategy fa2` times out on all four. Portfolio (`-t 60`, loaded 4-core box): the fa2 lane wins
+Sonic #26 in 15 s, #43 in 39 s, #18 in 42 s, Pokorny #3 in 17 s (the lane gets the macro lane's plan, so it uses fewer expansions than solo: 1685 / 5772 / 5210 / 1666).
+xunit: `tests/Soksolv.Tests/Fa2LaneTests.cs`.
+
 ### Not ported / differences
-* The *anytime lane* used inside Go's portfolio (`fa2LaneRun`: own v2 plan from t=0 plus a second engine on the macro lane's plan4 list, baton
-  slices) — the C# portfolio runs the plain fa2 engine (Go's `-strategy fa2` / `-fa2-lane-solo` engine 1).
-* Experiment flags off by default: planner `v2ng`, `-fa2-hall-sup`, `-fa2-mobility=false` (last key = goal distance), plan files, replay/stream modes.
-* Time-dependent behaviour: planner budget = min(1 s, t/10) (as Go); nothing else in the plain engine reads the clock.
+* Lane flags: `-fa2-plan-stream`, `-fa2-stream-sources`, `-fa2-festplan(-dedup/-slice)`, `-fa2-ring`, `-fa2-ring-revive`, `-fa2-lane-any`, `-fa2-lane-solo` exist; `-fa2-ring=false`
+  uses a simple per-engine split of the lane share (Go: same), the elastic pool (`-elastic-*`: borrowing above the lane share, exp-710) does not exist in the port,
+  so the ring retires an engine where Go would first borrow, and Go's *further* revives (each needs a 25% larger share) never happen with a fixed budget.
+* Go's relay / `-revive-root` (re-rooting a revived lane on a posted board) is not ported (the revived lane always starts from the original root).
+* Plan4 levers `ConnAdv` and `Explorer` (exp-689) act only with the Festival-style plan and none of the default lane sources enables them: not ported.
+* `-fa2-dz` modes other than `share`, `Plan4Scope`/`-plan4-scope macro|fa2` (exp-742) not ported.
+* Experiment flags off by default: planner `v2ng`, `-fa2-hall-sup`, `-fa2-mobility=false` (last key = goal distance), plan files, replay modes.
+* Time-dependent behaviour: planner budget = min(1 s, t/10) (as Go); the lane's engines share one wall clock; nothing else in the engines reads the clock.
 
 ## factor lane (`-strategy factor`) — Go factor.go (exp-645)
 

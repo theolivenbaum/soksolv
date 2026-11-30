@@ -90,8 +90,8 @@ Dependencies in Go: `reach`, `cluster`, `diagdead`, `sidedead`, `soloracle`, `me
 - [x] engine core + OOP zones + advisors + edge windows (exact vs Go), rooms score (full recompute), hot-sides, Hall gate, planner v2: default config 19/19 testdata, 40/40 LTS sample identical at 20k nodes
 - [x] `-strategy fa2`, portfolio lane (`-no-fa2` to drop), Fa2Tests
 - [ ] incremental room-pair score (fa2rooms.go) — ~17% of fa2 time on wide levels
-- [ ] fa2 anytime lane (second engine on the macro lane's plan4 list) for the portfolio
-- [ ] unported fa2 experiment flags: v2ng/old plan variants in portfolio, hall-sup, plan-file/replay/stream engines
+- [x] fa2 anytime lane (Fa2Lane.cs: engine 0 own v2 plan, engine 1 on the macro lane's published plan4 list or (-fa2-lane-solo) its own plan4, engine 2 Festival-style plan4, plan stream b/bf/fsbf, baton + memory ring + p4-only revive): `-strategy fa2 -fa2-lane-solo -nodes N` identical solved/nodes/pushes to Go on 4/4 Sonic#26/#43/#18, Pokorny#3 boards + 24/24 testdata at 30k; portfolio solves the 4 boards (Fa2LaneTests)
+- [ ] unported fa2 experiment flags: v2ng/old plan variants in portfolio, hall-sup, plan-file/replay modes; lane: elastic memory pool (exp-710), -revive-root relay, plan4 ConnAdv/Explorer levers, -plan4-scope
 
 - [x] factor lane (resumable macro/novelty/fa2/reverse sub-engines): exact parity 12/12 gated levels; gate 224/13,315 levels; portfolio lane. Speed 1.26x Go overall on 8 gated levels (0.74-1.34x per level).
 - [x] dive lane (pull-view landmark dive, paired base+A engines, Hungarian matcher, HubReach/zone-dead roots): exact parity 22/22 + 40/40 + 38/40 (2 setup-timeouts in Go); gate 315/13,315 levels; replaces reverse on gated boards. Speed 0.89x Go.

@@ -23,6 +23,17 @@ public sealed unsafe partial class FullSolver
         public bool[]? FestTo;                       // fa2: cells that are some entry's target (Go festTo)
         public List<(int cell, int until)> OopPark = new(); // Go oopPark (planner v2): extra out-of-plan targets
 
+        /// <summary>A private copy for another engine (Go `cp := *p; cp.e = slices.Clone(cp.e); cp.festTo = nil`).</summary>
+        public FestPlan Clone() => new() { E = new List<Entry>(E), InitNum = InitNum, Mode = Mode, OopPark = new List<(int, int)>(OopPark) };
+
+        /// <summary>Go samePlan (exp-618): identical event lists.</summary>
+        public static bool Same(FestPlan? a, FestPlan? b)
+        {
+            if (a == null || b == null || a.InitNum != b.InitNum || a.E.Count != b.E.Count) return false;
+            for (int i = 0; i < a.E.Count; i++) if (a.E[i].From != b.E[i].From || a.E[i].To != b.E[i].To || a.E[i].Until != b.E[i].Until) return false;
+            return true;
+        }
+
         /// <summary>Festival next_parking_place semantics (Go festPlan.nextParking): first plan entry still missing, or -1.</summary>
         public int NextParking(bool[] occ)
         {
@@ -171,6 +182,10 @@ public sealed unsafe partial class FullSolver
         }
     }
 
+    /// <summary>Go p4Levers (exp-689/690): per-planner plan4 levers (the plan stream's source "b" runs <see cref="P4LeversA"/>).</summary>
+    internal struct P4Levers { public bool BestPast, NewCell, NoNull, RevPlay, PullDead; }
+    internal static readonly P4Levers P4LeversA = new() { BestPast = true, NewCell = true, NoNull = true, RevPlay = true, PullDead = true };
+
     // ---- planner data ---------------------------------------------------------------------------------------------------------------
     struct P2Child { public ulong Key, Hash; public int From, To, Player, Base; }
     struct P2Kid { public ulong Key; public short From, To, Player, Base; }
@@ -258,7 +273,14 @@ public sealed unsafe partial class FullSolver
         readonly int[] dirs; readonly bool[] wall, goal;
         public long DeadlineMs; public int MaxExp; public int Expanded;
         public bool Fest, RoomSep; public int KeepParks;
+        /// <summary>Plain best-first (Go -plan4-bf / solver.planBF): one feature cell, no best-node cell turns.</summary>
+        public bool Bf;
+        /// <summary>Go p4Levers (exp-689/690) as per-planner values: BestPast, NewCell, NoNull, RevPlay, PullDead (ConnAdv/Explorer only act with the Festival-style plan and are not ported).</summary>
+        public P4Levers Lv;
         bool matchOn = true;
+        readonly List<ulong> nodeBK = new();
+        bool[] fz = []; uint[] fzNo = []; uint fzEpoch; int fzLeft;
+        const int PullFreezeVisits = 64;
 
         // statics
         readonly int[] baseAt, baseCell, distance; readonly ulong[][] reach; readonly ulong[] zb, zp, zu;
@@ -961,7 +983,7 @@ public sealed unsafe partial class FullSolver
         void PullBox(int id, ReadOnlySpan<int> boxes, int b, int bi, int rb, bool sinks, int nbN, int goalsP, int distP, ReadOnlySpan<ulong> used, int plab)
         {
             var cutL = cut; byte* bk = pBlk; var cnodes = cutL.Nodes; uint* seenKp = pSeenK; int* q = pQ; int* bAt = pBaseAt; ulong* alv = pAlive; int* dr = pDir;
-            byte* gl = pGoal; int* dst = pDist; bool chk = CheckCut, fest = Fest;
+            byte* gl = pGoal; int* dst = pDist; bool chk = CheckCut, fest = Fest, nonull = Lv.NoNull;
             int gB = gl[b], dB = dst[b];
             ulong keyHi = (ulong)nbN << 52; int regBase = rb - 1, goalsB = goalsP - gB, distB = distP - dB;
             var bm = beamK; int bn = beamN;
@@ -1002,6 +1024,7 @@ public sealed unsafe partial class FullSolver
                 if ((alv[to >> 6] >> (to & 63) & 1) == 0) continue;
                 if ((qq->Emit >> di & 1) != 0) continue;   // this (to, component) end was already emitted for the box
                 qq->Emit |= (uint)sides;
+                if (nonull && to == b && np == nodes[id].Player) continue;   // exp-689 NoNull: the box back on its cell, player in the same region: the node itself
                 int pc = qq->Pc;
                 if (chk) { int f = PiecesFlood(to); if (f != pc) throw new InvalidOperationException($"cutscan pieces ({to}): scan {pc} != flood {f}"); }
                 // park child (Key = regions after the pull, goals, summed goal distance); kept only if no sink child exists
@@ -1449,9 +1472,10 @@ public sealed unsafe partial class FullSolver
 
         int CellOf(ulong key)
         {
-            ulong k = key >> 26;
+            ulong k = Bf ? 0 : key >> 26;
             if (cellIdx.TryGetValue(k, out int i)) return i;
             i = cellHeap.Count; cellIdx[k] = i; cellHeap.Add(new P2Heap());
+            if (Lv.NewCell) rr = i;
             return i;
         }
 
@@ -1460,7 +1484,19 @@ public sealed unsafe partial class FullSolver
             ref var nd = ref nodes[id];
             if (nd.CNext >= nd.CLen) return;
             seq++;
-            int c = CellOf(nd.Key);
+            ulong ck = nd.Key;
+            if (Lv.BestPast)
+            {
+                while (nodeBK.Count < nodeN)
+                {
+                    int i = nodeBK.Count; ulong bk = nodes[i].Key;
+                    int par = nodes[i].Parent;
+                    if (par >= 0) bk = Math.Min(bk, nodeBK[par]);
+                    nodeBK.Add(bk);
+                }
+                ck = nodeBK[id];
+            }
+            int c = CellOf(ck);
             int w = 0;
             if (Weighted) { w = nodeW[id]; if (id >= nodeAdv.Count || nd.CNext >= nodeAdv[id]) w++; }
             cellHeap[c].Push(new P2Entry { Key = KidKey(id, nd.CNext), Seq = seq, Node = id, W = w });
@@ -1538,7 +1574,7 @@ public sealed unsafe partial class FullSolver
                 int it = iter++;
                 int c = -1;
                 if ((it & 1) == 1)
-                    if (cellIdx.TryGetValue(nodes[best].Key >> 26, out int bc) && cellHeap[bc].Count > 0) c = bc;
+                    if (cellIdx.TryGetValue(nodes[best].Key >> 26, out int bc) && cellHeap[bc].Count > 0 && !Bf) c = bc;
                 if (c < 0)
                 {
                     int nc = cellHeap.Count;
@@ -1554,6 +1590,7 @@ public sealed unsafe partial class FullSolver
                 var ch = Kid(e.Node, pn.CNext);
                 pn.CNext++;
                 Enqueue(e.Node);
+                if ((Lv.RevPlay || Lv.PullDead) && PopReject(e.Node, in ch)) continue;
                 int id = AddNode(e.Node, ch);
                 if (id < 0) { fails++; continue; }
                 if (Weighted) nodeW.Add(e.W);
@@ -1569,6 +1606,80 @@ public sealed unsafe partial class FullSolver
             if (fails >= 10000) Exhausted = true;
         }
 
+
+        /// <summary>
+        /// Go planner4.popReject (exp-689): pop-time child filters (Festival checks move_is_deadlocked and can_played_reversed when a
+        /// child is popped, not when it is generated): PullDead (a pulled box that can never be pulled again while the frozen group
+        /// holds a box off an unused base) and RevPlay (the child's position has a PI-corral the move does not serve).
+        /// </summary>
+        bool PopReject(int parent, in P2Child ch)
+        {
+            SetOcc(parent);
+            SetOccCell(ch.From, false);
+            if (ch.Base < 0) SetOccCell(ch.To, true);
+            if (Lv.PullDead && ch.Base < 0)
+            {
+                var used = Used(parent);
+                Array.Clear(alive);
+                for (int t = 0; t < baseCell.Length; t++)
+                    if ((used[t >> 6] >> (t & 63) & 1) == 0) { var r = reach[t]; for (int w = 0; w < r.Length; w++) alive[w] |= r[w]; }
+                if (PullDeadAt(ch.To, used)) return true;
+                foreach (int d in dirs) if (occ[ch.To + d] && PullDeadAt(ch.To + d, used)) return true;
+            }
+            if (Lv.RevPlay)
+            {
+                int nb = nodes[parent].Nb;
+                if (ch.Base >= 0) nb--;
+                if (nb > 0 && Regions() > 1)
+                {
+                    // the solver's own occupancy/marks hold the position for its PI-corral search (the engine is still planning: they are idle)
+                    for (int c = 0; c < cells; c++) if (occ[c] && !wall[c]) s.SetOcc(c, true);
+                    s.Reach(ch.Player, s.mark);
+                    uint cm = s.FestCorral(ch.Player, s.stamp);
+                    bool rej = cm != 0 && (ch.Base >= 0 || s.cmark[ch.To] != cm);
+                    for (int c = 0; c < cells; c++) if (occ[c] && !wall[c]) s.SetOcc(c, false);
+                    if (rej) return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>Go pullDeadAt (exp-689): the box on c can never be pulled again (each direction blocked by walls, frozen boxes or a cell outside every free base's pull reach) and the frozen group holds a box off an unused base. occ holds the position; bounded by PullFreezeVisits.</summary>
+        bool PullDeadAt(int c, ReadOnlySpan<ulong> used)
+        {
+            if (fz.Length < cells) { fz = new bool[cells]; fzNo = new uint[cells]; }
+            fzEpoch++; fzLeft = PullFreezeVisits;
+            return P4Frozen(c, used, out bool off) && off;
+        }
+
+        bool P4Frozen(int c, ReadOnlySpan<ulong> used, out bool off)
+        {
+            off = false;
+            if (fzNo[c] == fzEpoch || fzLeft <= 0) return false;
+            fzLeft--;
+            fz[c] = true;
+            int t = baseAt[c];
+            off = t < 0 || (used[t >> 6] >> (t & 63) & 1) != 0;
+            bool frozen = true;
+            foreach (int d in dirs)
+            {
+                int x1 = c + d, x2 = c + 2 * d;
+                if (wall[x1] || wall[x2] || fz[x1] || fz[x2] || (alive[x1 >> 6] >> (x1 & 63) & 1) == 0) continue;
+                if (occ[x1])
+                {
+                    if (P4Frozen(x1, used, out bool o)) { off |= o; continue; }
+                }
+                if (occ[x2])
+                {
+                    if (P4Frozen(x2, used, out bool o)) { off |= o; continue; }
+                }
+                frozen = false;
+                break;
+            }
+            fz[c] = false;
+            if (!frozen) { fzNo[c] = fzEpoch; off = false; return false; }
+            return true;
+        }
 
         // ---- planner v2 (Go packing_plan2.go planner2: fa2's own planner, exp-411) ------------------------------------------------------
         public const int V2Beam = 48;
@@ -1780,7 +1891,7 @@ public sealed unsafe partial class FullSolver
 
     // ---- plan4 entry points on the solver (Go buildPlan4x / newPlanner4 / planAnytime / stepPlan4 / endPlan4) ----------------------------
     Planner4 NewPlanner4(long deadlineMs, int maxNodes) =>
-        new(this, deadlineMs, maxNodes, PlanAlt, PlanAlt, PlanAlt ? 1 : 0);
+        new(this, deadlineMs, maxNodes, PlanAlt || festPlan, PlanAlt || festPlan, PlanAlt ? 1 : 0) { Bf = planBF, Lv = p4Lv };
 
     /// <summary>Go buildPlanV2Core (fa2's own planner): returns the best witness plan.</summary>
     PackingPlan? BuildPlanV2(long deadlineMs, int maxNodes)

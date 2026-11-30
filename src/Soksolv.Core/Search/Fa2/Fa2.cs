@@ -52,12 +52,21 @@ public sealed unsafe partial class FullSolver
     ulong Fa2Key(int packed, int conn, int rooms, int oop, int hot, int dist)
     {
         static ulong c8(int x) => (ulong)Math.Min(Math.Max(x, 0), 255);
+        if (fa2Wide)
+        {
+            ulong dw = opt.Fa2.Dist ? 0xFFFFFUL - (ulong)Math.Min(Math.Max(dist, 0), 0xFFFFF) : 0;
+            return (4095 - (ulong)Math.Min(Math.Max(packed, 0), 4095)) << 52 | c8(conn) << 44 | c8(rooms) << 36 | c8(oop) << 28 | c8(hot) << 20 | dw;
+        }
         ulong d = opt.Fa2.Dist ? 0xFFFFFFUL - (ulong)Math.Min(Math.Max(dist, 0), 0xFFFFFF) : 0;
         return (255 - c8(packed)) << 56 | c8(conn) << 48 | c8(rooms) << 40 | c8(oop) << 32 | c8(hot) << 24 | d;
     }
-    static uint Fa2CellKey(ulong k) => (uint)(k >> 56) << 16 | (uint)(k >> 48 & 255) << 8 | (uint)(k >> 32 & 255);
-    static void Fa2Fields(ulong k, out int packed, out int conn, out int rooms, out int oop, out int hot)
+    /// <summary>Go fa2Wide (-fa2-wide; the anytime lane sets it): packed gets 12 bits (clamp 4095) and the distance field 20 bits.</summary>
+    internal bool fa2Wide;
+    uint Fa2CellKey(ulong k) => fa2Wide ? (uint)(k >> 52) << 16 | (uint)(k >> 44 & 255) << 8 | (uint)(k >> 28 & 255)
+                                        : (uint)(k >> 56) << 16 | (uint)(k >> 48 & 255) << 8 | (uint)(k >> 32 & 255);
+    void Fa2Fields(ulong k, out int packed, out int conn, out int rooms, out int oop, out int hot)
     {
+        if (fa2Wide) { packed = 4095 - (int)(k >> 52); conn = (int)(k >> 44 & 255); rooms = (int)(k >> 36 & 255); oop = (int)(k >> 28 & 255); hot = (int)(k >> 20 & 255); return; }
         packed = 255 - (int)(k >> 56); conn = (int)(k >> 48 & 255); rooms = (int)(k >> 40 & 255); oop = (int)(k >> 32 & 255); hot = (int)(k >> 24 & 255);
     }
 

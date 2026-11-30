@@ -56,7 +56,8 @@ public sealed unsafe partial class FullSolver
         mNodeLimit = nodeLimitOverride > 0 ? nodeLimitOverride : opt.NodeBudget;
         hotGoalFree = opt.Fa2.GoalHot; hotSides = opt.Fa2.HotSides;
         double limitMs = timeLimitSec > 0 && opt.NodeBudget == 0 ? timeLimitSec * 1000 : 0;
-        bool Expired() => (mNodeLimit > 0 && fa2ExpandedN >= mNodeLimit) || opt.Stop || (opt.Cancel?.Stopped ?? false) || (limitMs > 0 && sw.ElapsedMilliseconds > limitMs);
+        var laneClock = fa2LaneClock;   // the anytime lane's engines share one wall clock (an engine may wait for its token)
+        bool Expired() => (mNodeLimit > 0 && fa2ExpandedN >= mNodeLimit) || opt.Stop || (opt.Cancel?.Stopped ?? false) || (limitMs > 0 && (laneClock ?? sw).ElapsedMilliseconds > limitMs);
 
         MComputeRooms(); MComputeBasin();
         if (Fa2Setup(sw, timeLimitSec) is { } early) { early.TimeMs = sw.Elapsed.TotalMilliseconds; return early; }
@@ -133,7 +134,11 @@ public sealed unsafe partial class FullSolver
         while (true)
         {
             if (Expired()) return Done(new SolveResult { Reason = "timeout" });
-            if ((fa2ExpandedN & 1023) == 0 && opt.BudgetBytes > 0 && Fa2Bytes() > opt.BudgetBytes) return Done(new SolveResult { Reason = "memory" });
+            if ((fa2ExpandedN & 1023) == 0)
+            {
+                if (bat != null && bat.Ring) { if (bat.RingOver(batMe, Fa2Bytes(), fa2ExpandedN - fa2ImpAt, opt.BudgetBytes)) return Done(new SolveResult { Reason = "memory" }); } // exp-711: the lane's engines share one pool
+                else if (opt.BudgetBytes > 0 && Fa2Bytes() > (bat != null && bat.DynMem ? opt.BudgetBytes / (ulong)bat.Live() : opt.BudgetBytes)) return Done(new SolveResult { Reason = "memory" });
+            }
             int c = Fa2PickCell();
             if (c < 0) return Done(new SolveResult { Reason = "exhausted" });
             int id = Fa2Pop(c);
@@ -181,13 +186,18 @@ public sealed unsafe partial class FullSolver
             if (stamp != st) { Reach(side, mark); st = stamp; }
             fa2ExpandedN++;
             fa2Turn++;
-            if (bat != null && (fa2ExpandedN & 1023) == 0 && !bat.Yield(batMe)) return Done(new SolveResult { Reason = "timeout" }); // baton slice (factor lane pauses the engine here)
+            if (bat != null && (fa2ExpandedN & 1023) == 0)   // baton slice (factor lane pauses the engine here)
+            {
+                if (batMe >= Baton.Old) bat.Report(batMe, fa2MaxPk);
+                if (!bat.Yield(batMe)) return Done(new SolveResult { Reason = "timeout" });
+            }
             ulong cbh = an2.BoxH ^ fa2Zb[eb] ^ fa2Zb[et];
             fa2Seen.Insert(eh);
             ulong* pk3 = nodes.Key(id);
             for (int w = 0; w < nodes.Nw; w++) ckey[w] = pk3[w];
             Flip(eb); Flip(et);
             int cid = Fa2AddNode(np, id, eb, (sbyte)e.Dir, e.Adv, e.Key, Math.Min(an2.Best, e.Key), an2.W + e.W, cbh);
+            if (batMe >= Baton.Old) fa2MaxPk = Math.Max(fa2MaxPk, 4095 - (int)(A(cid).Best >> 52));   // exp-690: the plan stream's credit
             uint kc = Fa2CellKey(e.Key);
             if (kc < fa2ImpKey) { fa2ImpKey = kc; fa2ImpAt = fa2ExpandedN; }
             if (Fa2Expand(cid, child, st) == 0) return SolvedChild(cid, child);
@@ -209,7 +219,33 @@ public sealed unsafe partial class FullSolver
         long budgetMs = opt.NodeBudget > 0 || timeLimitSec <= 0 ? long.MaxValue / 4 : (long)Math.Min(1000, timeLimitSec * 1000 / 10);
         long deadlineMs = budgetMs >= long.MaxValue / 4 ? long.MaxValue : sw.ElapsedMilliseconds + budgetMs;
         PackingPlan? pl = null;
-        switch (opt.Fa2.Plan)
+        if (fa2Preset != null)
+        {
+            fa2Fp = fa2Preset.Clone();   // exp-549: the macro lane's plan4 event list (private copy), no replanning
+        }
+        else if (fa2Kind == "fest")
+        {
+            pl = Fa2OwnPlan4(true);    // exp-615: Festival-style plan4, planned in this engine's own slices
+            if (pl == null) return new SolveResult { Reason = "fa2: festival plan incomplete" };
+            if (fa2Peer != null && pl.Fest != null)
+            {
+                fa2Peer.Fest = pl.Fest;
+                if (opt.Fa2.FestDedup && FestPlan.Same(pl.Fest, fa2Peer.P4)) return new SolveResult { Reason = "fa2: festival plan duplicate" };   // exp-618
+            }
+        }
+        else if (fa2Kind == "p4own")
+        {
+            pl = Fa2OwnPlan4(false);   // exp-618 (-fa2-lane-solo): engine 1's default plan4 in its own slices
+            if (pl == null) return new SolveResult { Reason = "fa2: plan4 incomplete" };
+            if (fa2Peer != null && pl.Fest != null) fa2Peer.P4 = pl.Fest;
+        }
+        else if (fa2Kind.StartsWith("stream:", StringComparison.Ordinal))
+        {
+            string src = fa2Kind.Substring(7);
+            pl = Fa2StreamPlan(src);
+            if (pl == null) return new SolveResult { Reason = "fa2: stream plan " + src + " incomplete or duplicate" };
+        }
+        else switch (opt.Fa2.Plan)
         {
             case "old":
                 {
