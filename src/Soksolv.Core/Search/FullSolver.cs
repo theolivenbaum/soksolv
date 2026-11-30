@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Soksolv.Model;
+using Soksolv.Search.Relay;
 
 namespace Soksolv.Search;
 
@@ -16,10 +17,25 @@ public sealed class SolveResult
 {
     public bool Solved; public string Reason = ""; public string Solution = ""; public long Nodes; public SolveStats Stats = new();
     public double TimeMs; public long PeakBytes; public string Strategy = ""; public string Fingerprint = "";
+    /// <summary>The relay lane's trace (JSON object: posts, boards, trials), set on the portfolio's result when the relay lane ran trials.</summary>
+    public string RelayInfo = "";
 }
 
 /// <summary>Shared cancellation: set by the portfolio when one lane solved or the deadline passed.</summary>
-public sealed class CancelFlag { volatile bool stopped; public bool Stopped => stopped; public void Cancel() => stopped = true; }
+public sealed class CancelFlag
+{
+    volatile bool stopped, paused;
+    readonly ManualResetEventSlim gate = new(true);
+    /// <summary>Cancelled? A lane polling this while the relay lane runs a trial (<see cref="Pause"/>) waits here until the trial ends.</summary>
+    public bool Stopped { get { if (paused) WaitResume(); return stopped; } }
+    /// <summary>Cancelled, without waiting for a pause (the relay lane's own polls).</summary>
+    public bool Raw => stopped;
+    public void Cancel() { stopped = true; paused = false; gate.Set(); }
+    /// <summary>Relay trial start: lanes that poll <see cref="Stopped"/> hold until <see cref="Resume"/> (Go: the parent drops to GOMAXPROCS(1) while the child runs).</summary>
+    public void Pause() { gate.Reset(); paused = true; }
+    public void Resume() { paused = false; gate.Set(); }
+    void WaitResume() { while (paused && !stopped) gate.Wait(50); }
+}
 
 public sealed class FullOptions
 {
@@ -71,6 +87,8 @@ public sealed class FullOptions
     public Fa2Options Fa2 = new();
     /// <summary>Toward (hf) search switches, Go's -hf-festival bundle (default on) and -diag-dead=target.</summary>
     public bool HfNoReturn = true, HfFestCorral = true, HfFrozenMatch = true, HfFestSched = true, HfUnweighted = true, HfMatchFirst = true, HfOneAdvisor = true, HfBestFest = true, HfFestIneff = true, HfDiagDead = true;
+    /// <summary>Relay lane (Go relay.go): the run's bank (null: no posting) with this lane's name (macro / novelty post their best boards), and the back-trial child's end region.</summary>
+    public RelayBank? RelayBank = RelayAmbient.Bank; public string? RelayLane = RelayAmbient.Lane; public RelayEnd? RelayEnd = RelayAmbient.End;
     public FullOptions Clone() => (FullOptions)MemberwiseClone();
     public double StallScale = 1.0;
     /// <summary>> 0: the packing planner may use at most this many ms (factor sub-solves, exp-645b).</summary>

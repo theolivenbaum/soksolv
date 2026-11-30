@@ -15,9 +15,13 @@ var hfSwitches = new Dictionary<string, bool>();
 double tLimit = 0; int memMb = 15360; long nodes = 0; bool header = false;
 var pos = new List<string>();
 var fa2o = new Fa2Options();
+// relay lane (Go -relay-trial, default on): flags below; childFlags = the explicit flags a trial child inherits (Go relayArgs)
+var relayCfg = new Soksolv.Search.Relay.RelayConfig(); bool relayOn = true, relayChild = false; int relayEnd = -1;
+var childFlags = new List<string>();
 static bool GoBool(string a) => !a.EndsWith("=false") && !a.EndsWith("=0");
 for (int i = 0; i < args.Length; i++)
 {
+    int argStart = i;
     switch (args[i])
     {
         case "-t": tLimit = double.Parse(args[++i], CultureInfo.InvariantCulture); break;
@@ -29,6 +33,30 @@ for (int i = 0; i < args.Length; i++)
             string name = f.TrimStart('-'); string val = "true";
             int eq = name.IndexOf('='); if (eq >= 0) { val = name[(eq + 1)..]; name = name[..eq]; }
             hfSwitches[name] = val != "false"; break;
+        }
+        case "-no-relay": relayOn = false; break;
+        case "-relay-child": relayChild = true; break;
+        case var f when f.StartsWith("-relay-"):
+        {
+            // Go flag syntax: -name=value, -name value (bool flags: -name or -name=false)
+            string name = f.TrimStart('-'); string? val = null;
+            int eq = name.IndexOf('='); if (eq >= 0) { val = name[(eq + 1)..]; name = name[..eq]; }
+            string Val() => val ?? args[++i];
+            switch (name)
+            {
+                case "relay-trial": relayOn = val == null || GoBool(f); break;
+                case "relay-back": relayCfg.Back = val == null || GoBool(f); break;
+                case "relay-fzset": relayCfg.FzSet = val == null || GoBool(f); break;
+                case "relay-fresh-first": relayCfg.FreshFirst = val == null || GoBool(f); break;
+                case "relay-phi": relayCfg.Phi = double.Parse(Val(), CultureInfo.InvariantCulture); break;
+                case "relay-unit": relayCfg.Unit = double.Parse(Val(), CultureInfo.InvariantCulture); break;
+                case "relay-child-mem": relayCfg.ChildMem = double.Parse(Val(), CultureInfo.InvariantCulture); break;
+                case "relay-fz-k": relayCfg.FzK = int.Parse(Val()); break;
+                case "relay-end": relayEnd = int.Parse(Val()); break;
+                case "relay-dump": relayCfg.DumpDir = Val(); break;
+                default: Console.Error.WriteLine($"unknown flag {f}"); return 2;
+            }
+            break;
         }
         case "-no-meet": noMeet = true; break;
         case "-hub-gen-only": hubGenOnly = true; break;
@@ -88,9 +116,15 @@ for (int i = 0; i < args.Length; i++)
             }
         default: pos.Add(args[i]); break;
     }
+    // flags a relay trial child inherits: every explicit flag but the parent-only ones (Go relayArgs)
+    if (args[argStart].StartsWith('-') && !(args[argStart] is "-t" or "-mem" or "-procs" or "-strategy" or "-header" or "-no-relay" || args[argStart].StartsWith("-relay-")))
+        for (int k = argStart; k <= i; k++) childFlags.Add(args[k]);
 }
 if (pos.Count < 1) { Console.Error.WriteLine("usage: soksolv [-t seconds] [-mem MiB] [-nodes N] [-header] <file.xsb> [level index]"); return 2; }
 if (header) Console.Error.Write(MachineInfo.Header());
+if (relayChild) // exp-747: a relay trial child exits as soon as its parent closes our stdin or dies
+    new Thread(() => { try { using var si = Console.OpenStandardInput(); var buf = new byte[256]; while (si.Read(buf, 0, buf.Length) > 0) { } } catch (IOException) { } Environment.Exit(3); }) { IsBackground = true }.Start();
+relayCfg.ChildFlags = [.. childFlags];
 var levels = XsbCollection.ReadFile(pos[0]);
 int idx = pos.Count > 1 ? int.Parse(pos[1]) : 1;
 if (idx < 1 || idx > levels.Count) { Console.Error.WriteLine("level index out of range"); return 2; }
@@ -115,6 +149,10 @@ var opt = new FullOptions
 }
 SolveResult Run(string[] r, double tl)
 {
+    if (relayCfg.DumpDir != null && strategy is "macro" or "novelty") // Go -relay-dump: single lanes post too (census / differential tests)
+    {
+        opt.RelayBank = new Soksolv.Search.Relay.RelayBank(Level.Parse(r), r, relayCfg); opt.RelayLane = strategy;
+    }
     if (strategy == "reverse")
     {
         var ro = ReverseRunner.Config(revLanes, revSupply);
@@ -141,7 +179,7 @@ SolveResult Run(string[] r, double tl)
         return Soksolv.Search.Factor.FactorLane.Run(lvf, new Soksolv.Search.Factor.FactorOptions { NodeBudget = nodes, BudgetBytes = opt.BudgetBytes, Engine = eng, TimeLimitSec = tl, Solo = true }, tl);
     }
     if (strategy == "macro") { opt.StallScale = tl > 0 && tl < 600 ? tl / 600 : 1.0; return FullSolver.SolveMacroLane(r, opt, tl); } // main.go -stall-scale
-    return Portfolio.Solve(r, new PortfolioOptions { Full = portFull, Reverse = portReverse, Meet = !noMeet, Pull = portPull, HubPull = portHubPull, HubGen = portHubGen, Toward = portToward, Novelty = portNovelty, Fa2 = portFa2, NodeBudget = nodes, MemBytes = (ulong)memMb << 20, RevSupply = revSupply }, tl);
+    return Portfolio.Solve(r, new PortfolioOptions { Relay = relayOn && !relayChild ? relayCfg : null, RelayEndCell = relayEnd, Full = portFull, Reverse = portReverse, Meet = !noMeet, Pull = portPull, HubPull = portHubPull, HubGen = portHubGen, Toward = portToward, Novelty = portNovelty, Fa2 = portFa2, NodeBudget = nodes, MemBytes = (ulong)memMb << 20, RevSupply = revSupply }, tl);
 }
 SolveResult res;
 {
@@ -163,6 +201,7 @@ sb.Append(CultureInfo.InvariantCulture, $"  \"alloc_mb\": {GC.GetTotalAllocatedB
 sb.Append($"  \"stored\": {res.Stats.Stored},\n  \"generated\": {res.Stats.Generated},\n  \"duplicates\": {res.Stats.Duplicates},\n");
 sb.Append($"  \"reason\": \"{res.Reason}\",\n");
 if (res.Fingerprint != "") sb.Append($"  \"fingerprint\": \"{res.Fingerprint}\",\n");
+if (res.RelayInfo != "") sb.Append($"  \"relay\": {res.RelayInfo},\n");
 if (verr != null) sb.Append($"  \"verify_error\": \"{verr}\",\n");
 sb.Append($"  \"solution\": \"{res.Solution}\",\n  \"strategy\": \"{(res.Strategy != "" ? res.Strategy : strategy)}\"\n}}\n");
 Console.Out.Write(sb.ToString());

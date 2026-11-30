@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Soksolv.Model;
+using Soksolv.Search.Relay;
 using Soksolv.Search.Reverse;
 
 namespace Soksolv.Search;
@@ -22,6 +23,10 @@ public sealed class PortfolioOptions
     public bool Dive = true;
     public int MacroStage = 5, MacroFeatures = 255; // all ported stage-6 features (bits 0-4: windows, deadzone+frontier corral, displacement, corridor flow, obligations)
     public int RevSupply = 4;
+    /// <summary>relay lane (Go -relay-trial, default on in the CLI; null here = off): macro/novelty/hub-pull post boards, a weight-0 lane runs child-process trials on them.</summary>
+    public RelayConfig? Relay;
+    /// <summary>A back-trial child (Go -relay-end): the solution must end with the player in this cell's region; both backward lanes exhausted = "infeasible".</summary>
+    public int RelayEndCell = -1;
     public Action<string>? Log;
 }
 
@@ -69,19 +74,33 @@ public static class Portfolio
             try { net = new Meet.MeetNet(Level.Parse(rows).Cells, 6, 6); } catch (InvalidDataException) { }
         }
 
+        // relay lane (Go relayReset/relayRun): the bank the posting lanes share, or a back-trial child's end region
+        RelayBank? relayBank = po.Relay != null && lvForGates != null ? new RelayBank(lvForGates, rows, po.Relay) : null;
+        RelayEnd? relayEnd = po.RelayEndCell >= 0 && lvForGates != null ? new RelayEnd(lvForGates, po.RelayEndCell) : null;
+        int running = 0; bool infeasibleBoth = false; var exhausted = new HashSet<string>(); string relayInfo = "";
         void Lane(string name, Func<SolveResult> run)
         {
+            Interlocked.Increment(ref running);
             var t = new Thread(() =>
             {
+                RelayAmbient.Bank = relayBank; RelayAmbient.End = relayEnd; RelayAmbient.Lane = name; // FullOptions built on this thread join the relay
                 SolveResult r;
                 try { r = run(); }
                 catch (Exception e) { r = new SolveResult { Reason = name + ": " + e.GetType().Name + " " + e.Message }; }
                 r.Strategy = name;
                 if (r.Solved && Verifier.CheckSolution(rows, r.Solution) is { } bad) { r.Solved = false; r.Reason = name + ": invalid solution (" + bad + ")"; }
+                if (r.Solved && relayEnd != null && !relayEnd.Ok(r.Solution)) { r.Solved = false; r.Reason = "relay-end: wrong player region"; } // back-trial child: this lane is out, the others go on
+                Interlocked.Decrement(ref running);
                 lock (gate)
                 {
                     all.Add(r);
                     if (r.Solved && winner == null) { winner = r; cancel.Cancel(); }
+                    // back-trial child: both backward searches, rooted only in the suffix's player region, ran dry: no start -> (B, region) exists
+                    if (relayEnd != null && winner == null && r.Reason == "exhausted" && name is "pull" or "reverse")
+                    {
+                        exhausted.Add(name);
+                        if (exhausted.Contains("pull") && exhausted.Contains("reverse")) { infeasibleBoth = true; cancel.Cancel(); }
+                    }
                 }
             }, 256 << 20) { IsBackground = true, Name = name };
             threads.Add(t); t.Start();
@@ -150,6 +169,27 @@ public static class Portfolio
                 NodeBudget = po.NodeBudget, BudgetBytes = budget, Cancel = cancel, SharedClusters = shared, Net = net,
                 PublishBest = towardOn ? t => Volatile.Write(ref pullBest, t) : null,
             }, timeLimitSec));
+        if (relayBank != null)
+        {
+            // Go relayRun: a weight-0 lane, no memory share
+            Interlocked.Increment(ref running);
+            var rt = new Thread(() =>
+            {
+                SolveResult r;
+                try { r = RelayRunner.Run(relayBank, cancel, timeLimitSec, po.MemBytes, () => Volatile.Read(ref running) > 1, sw); }
+                catch (Exception e) { r = new SolveResult { Reason = "relay: " + e.GetType().Name + " " + e.Message }; }
+                r.Strategy = "relay";
+                if (r.Solved && Verifier.CheckSolution(rows, r.Solution) is { } bad) { r.Solved = false; r.Reason = "relay: invalid solution (" + bad + ")"; }
+                Interlocked.Decrement(ref running);
+                lock (gate)
+                {
+                    all.Add(r);
+                    if (r.Solved && winner == null) { winner = r; cancel.Cancel(); }
+                    if (r.RelayInfo.Length > 0) relayInfo = r.RelayInfo;
+                }
+            }, 16 << 20) { IsBackground = true, Name = "relay" };
+            threads.Add(rt); rt.Start();
+        }
         foreach (var t in threads) t.Join();
         if (net != null && Environment.GetEnvironmentVariable("SOKSOLV_MEET_DEBUG") == "1")
             Console.Error.WriteLine($"meet: back adds {net.Back.Adds} fwd adds {net.Fwd.Adds} posted(to back) {net.Back.Posted} confirmed(back) {net.Back.Confirmed} posted(to fwd) {net.Fwd.Posted} confirmed(fwd) {net.Fwd.Confirmed} dropped {net.Back.Dropped + net.Fwd.Dropped}");
@@ -161,6 +201,8 @@ public static class Portfolio
         res.PeakBytes = all.Sum(a => a.PeakBytes);
         res.TimeMs = sw.Elapsed.TotalMilliseconds;
         if (winner != null) { res.Stats = winner.Stats; }
+        if (winner == null && infeasibleBoth) res.Reason = "infeasible";
+        res.RelayInfo = relayInfo;
         return res;
     }
 }

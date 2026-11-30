@@ -30,6 +30,8 @@ public sealed class RevOptions
     /// <summary>Meeting network (null: none). The reverse lane adds to Net.Back, probes Net.Fwd and reads mailbox BackOwner of Net.Back.</summary>
     public Meet.MeetNet? Net;
     public int BackOwner;
+    /// <summary>> 0: only the solved position's player region holding cell RootCell-1 is a root (Go Lane.Root; a relay back-trial child).</summary>
+    public int RootCell;
 }
 
 /// <summary>
@@ -502,6 +504,7 @@ public sealed unsafe partial class ReverseSolver : IDisposable
             if (blk[c] != 0 || regionMark[c] == seenRegion) continue;
             int p = Reach(c, markP);
             for (int i = 0; i < lastRegionSize; i++) regionMark[queue[i]] = seenRegion;
+            if (opt.RootCell > 0 && markP[opt.RootCell - 1] != stamp) continue;
             Add(goalArr, p, -1, -1, -1, h0);
         }
         foreach (int g in goalArr) SetOcc(g, false);

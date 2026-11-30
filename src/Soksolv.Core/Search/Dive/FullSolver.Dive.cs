@@ -533,7 +533,7 @@ public sealed unsafe partial class FullSolver
         var sw = Stopwatch.StartNew();
         FullSolver NewEngine(bool a, Baton? baton, int me, long div)
         {
-            var pv = PullView(lv, out var roots, out var spread);
+            var pv = PullView(lv, out var roots, out var spread, opt.RelayEnd);
             var o = opt.Clone();
             o.Pull = true; o.Penalties = false; o.MacroStage = 1; o.MacroFeatures = 0; o.Net = null;
             var s = new FullSolver(pv, o) { spreadDist = spread, realPlayer = lv.Player, pullRoots = roots, diveOn = true, diveA = a, bat = baton, batMe = me };
