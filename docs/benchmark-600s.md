@@ -63,7 +63,35 @@ lanes at full speed than the 4-core VM can. The same-VM Go run below separates t
 
 ## Same-VM Go run (default portfolio, 4 cores)
 
-Go's default portfolio (all lanes, `-procs 4`, 600 s, 15 GB, 196 batches, same split) on the same VM, run after the
-C# run so the two never competed for cores. Results are added to this page when it finishes (see the next section).
+Go's default portfolio (all lanes, `-procs 4`, 600 s, 15 GB, 196 batches, same split) on the same 4-core Xeon VM,
+run after the C# run so the two never competed for cores. Go solved a level only if the verifier replayed its solution.
 
-_Pending._
+### Solved counts (all 13315 levels)
+
+| Suite | Levels | Published Go (8 EPYC cores) | Go on this VM | C# on this VM |
+|---|---|---|---|---|
+| LTS | 3272 | 3218 | 3201 | 3198 |
+| OTS | 10043 | 9620 | 9551 | 9542 |
+| All | 13315 | 12838 | 12752 | 12740 |
+
+- Go on this VM solves 86 fewer levels than the published run (90 only the published run solved, 4 only this VM), so
+  about 0.7% of the published result is a core-count effect (4 cores here, 8 there).
+- C# is 12 levels behind Go on the same VM (0.09%). Over the 9771 distinct boards both runs cover, Go solved 9288 and C# 9279;
+  56 boards only Go solved, 47 only C# solved (LTS 15 / 12, OTS 41 / 35). Both are at the same level on LTS apart from 3.
+- The remaining C# deficit therefore comes from the unported `relay` lane and from scheduling differences, not
+  from the hardware. The published-vs-C# gap of 98 levels is mostly (86 of 98) the core count.
+
+### Time on common boards (calibration caveat)
+
+On the 9232 boards both runs solved, summed solve time was 66403 s for Go and 45339 s for C#. The two runs landed on
+different VM speeds, so they cannot be compared directly:
+
+| Run | alu (Mop/s) | mem-latency (Mop/s) |
+|---|---|---|
+| C# 600 s run | 591 | 5.8 |
+| Go 600 s run | 449 | 7.3 |
+
+The two calibration numbers point in opposite directions (the Go run had the slower ALU but the faster memory probe), so there
+is no single correction factor. Scaling Go to the C# run's ALU score gives 50446 s (C# 0.90x of Go); scaling by the memory
+probe gives about 83600 s (C# 0.54x). Treat C# as roughly 10-45% faster in summed time on boards both solve, and re-measure
+both on one VM with `bench/run-compare.sh` for a precise figure.

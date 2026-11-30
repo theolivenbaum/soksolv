@@ -104,7 +104,9 @@ side solved and the same-VM Go run are in [`docs/benchmark-600s.md`](docs/benchm
 | All | 13315 | 12838 | 12740 | 12724 | 114 | 16 |
 
 C# solves 98 fewer levels (0.7 %) than the published Go results, mostly in the hardest sets (Sven_1623, Sasquatch).
-The Go default portfolio on this same VM is being measured to separate hardware from algorithmic differences.
+The Go default portfolio on this same VM solved 12752 (LTS 3201, OTS 9551): 86 fewer than the published run, so most of the C# gap
+(98 levels) is the 4-vs-8 core difference, and C# is 12 levels behind Go on equal hardware. Summed solve time on common boards is
+about 10-45% lower for C#, but the two runs landed on VMs of different speed (see `docs/benchmark-600s.md`).
 
 ## Status
 
