@@ -83,6 +83,15 @@ for (int i = 0; i < args.Length; i++)
                     case "-hot-sides": fa2o.HotSides = GoBool(a); break;
                     case "-fa2-lastkey": fa2o.Mobility = args[++i] == "mobility"; break;
                     case "-fa2-debug": fa2o.Debug = GoBool(a); break;
+                    case "-fa2-lane-solo": fa2o.LaneSolo = GoBool(a); break;
+                    case "-fa2-lane-any": fa2o.LaneAny = GoBool(a); break;
+                    case "-fa2-festplan": fa2o.FestPlan = GoBool(a); break;
+                    case "-fa2-festplan-dedup": fa2o.FestDedup = GoBool(a); break;
+                    case "-fa2-festplan-slice": fa2o.FestSlice = int.Parse(args[++i]); break;
+                    case "-fa2-plan-stream": fa2o.PlanStream = GoBool(a); break;
+                    case "-fa2-stream-sources": fa2o.StreamSources = args[++i]; break;
+                    case "-fa2-ring": fa2o.Ring = GoBool(a); break;
+                    case "-fa2-ring-revive": fa2o.RingRevive = GoBool(a); break;
                 }
                 break;
             }
@@ -131,7 +140,7 @@ SolveResult Run(string[] r, double tl)
     }
     if (strategy == "hub-strata") { opt.StallScale = 1.0; return FullSolver.SolveHubStrata(r, opt, tl, strataDump ?? "hub-strata.txt"); }
     if (strategy == "pull") { opt.StallScale = tl > 0 && tl < 600 ? tl / 600 : 1.0; return FullSolver.SolvePull(r, opt, tl); }
-    if (strategy == "fa2") { opt.StallScale = tl > 0 && tl < 600 ? tl / 600 : 1.0; return FullSolver.SolveFa2(r, opt, tl); }
+    if (strategy == "fa2") { opt.StallScale = tl > 0 && tl < 600 ? tl / 600 : 1.0; return fa2o.LaneAny && fa2o.LaneSolo ? FullSolver.SolveFa2Lane(r, opt, tl) : FullSolver.SolveFa2(r, opt, tl); }
     if (strategy == "novelty") { opt.StallScale = tl > 0 && tl < 600 ? tl / 600 : 1.0; return FullSolver.SolveNovelty(r, opt, tl); }
     if (strategy == "dive") { opt.StallScale = tl > 0 && tl < 600 ? tl / 600 : 1.0; return FullSolver.SolveDive(r, opt, tl); }
     if (strategy == "factor")
@@ -141,7 +150,7 @@ SolveResult Run(string[] r, double tl)
         return Soksolv.Search.Factor.FactorLane.Run(lvf, new Soksolv.Search.Factor.FactorOptions { NodeBudget = nodes, BudgetBytes = opt.BudgetBytes, Engine = eng, TimeLimitSec = tl, Solo = true }, tl);
     }
     if (strategy == "macro") { opt.StallScale = tl > 0 && tl < 600 ? tl / 600 : 1.0; return FullSolver.SolveMacroLane(r, opt, tl); } // main.go -stall-scale
-    return Portfolio.Solve(r, new PortfolioOptions { Full = portFull, Reverse = portReverse, Meet = !noMeet, Pull = portPull, HubPull = portHubPull, HubGen = portHubGen, Toward = portToward, Novelty = portNovelty, Fa2 = portFa2, NodeBudget = nodes, MemBytes = (ulong)memMb << 20, RevSupply = revSupply }, tl);
+    return Portfolio.Solve(r, new PortfolioOptions { Full = portFull, Reverse = portReverse, Meet = !noMeet, Pull = portPull, HubPull = portHubPull, HubGen = portHubGen, Toward = portToward, Novelty = portNovelty, Fa2 = portFa2, Fa2Options = fa2o, NodeBudget = nodes, MemBytes = (ulong)memMb << 20, RevSupply = revSupply }, tl);
 }
 SolveResult res;
 {

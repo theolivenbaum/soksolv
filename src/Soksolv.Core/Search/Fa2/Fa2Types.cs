@@ -11,6 +11,27 @@ public sealed class Fa2Options
     public int OopAdv = 2, PlanExp = 4096, EdgeWin = 15;
     public string Plan = "v2";   // v2 (exp-411 planner), v2ng, old (macro sink planner as event list)
     public bool Debug;
+    // ---- the anytime lane (Go fa2lane.go / fa2stream.go; defaults as in Go) ----
+    /// <summary>-fa2-lane-solo (exp-618): `-strategy fa2` runs the whole anytime lane; engine 1 plans the default plan4 itself and -nodes bounds the summed baton turns (-nodes/1024).</summary>
+    public bool LaneSolo;
+    /// <summary>-fa2-lane-any: the portfolio's fa2 lane is the anytime lane (else the plain engine).</summary>
+    public bool LaneAny = true;
+    /// <summary>-fa2-festplan: a third engine on a Festival-style plan4 plan (festsink + roomsep), planned in its own slices; -fa2-festplan-dedup drops it (or engine 1) when the event lists are equal; -fa2-festplan-slice planner expansions per slice.</summary>
+    public bool FestPlan = true, FestDedup = true;
+    public int FestSlice = 8192;
+    /// <summary>-fa2-plan-stream / -fa2-stream-sources: extra plan sources (b, bf, fsbf) as stream engines; empty list = all.</summary>
+    public bool PlanStream = true;
+    public string StreamSources = "";
+    /// <summary>-fa2-ring / -fa2-ring-revive: the engines share one memory pool; after a lane memory death the lane revives plan4-only.</summary>
+    public bool Ring = true, RingRevive = true;
+}
+
+/// <summary>The macro lane's complete plan4 event list handed to the portfolio's fa2 lane (Go fa2LanePlan / fa2PublishPlan).</summary>
+public sealed class Fa2PlanBoard
+{
+    internal object? Plan;
+    public bool Published => Volatile.Read(ref Plan) != null;
+    internal bool TryPublish(object plan) => Interlocked.CompareExchange(ref Plan, plan, null) == null;
 }
 
 /// <summary>One scored child of an expanded node, 16 bytes (Go fa2Edge).</summary>

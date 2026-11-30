@@ -4,23 +4,49 @@ using Soksolv.Model;
 namespace Soksolv.Search;
 
 /// <summary>
-/// Go baton (lane.go) restricted to the macro lane's two engine slots: engines share one lane's core, one at a time
-/// (deterministic). A token passes round robin at every slice (an engine calls Yield every 1024 expansions); with
-/// <c>Dbl &gt; 0</c> an engine keeps the token for 1 &lt;&lt; min(k, Dbl) yields in its k-th turn (exp-769).
+/// Go baton (lane.go): engines share one lane's core, one at a time (deterministic). A token passes round robin at every
+/// slice (an engine calls Yield every 1024 expansions); with <c>Dbl &gt; 0</c> an engine keeps the token for
+/// 1 &lt;&lt; min(k, Dbl) yields in its k-th turn (exp-769). Slots 0..2 are the fixed engines; slots 3.. are the fa2 lane's plan
+/// stream engines (exp-690: while one lives the token alternates old, stream, old, stream); <see cref="Ring"/> is the fa2 lane's
+/// shared memory pool (exp-711, <see cref="RingOver"/>); <see cref="MaxTurns"/> bounds the lane's summed turns (-fa2-lane-solo).
 /// </summary>
 public sealed class Baton
 {
-    readonly SemaphoreSlim[] ch = [new(0, 1), new(0, 1), new(0, 1)];
-    readonly bool[] alive;
+    public const int Old = 3;
+    readonly List<SemaphoreSlim> ch = new();
+    readonly List<bool> alive = new(), planning = new(), kill = new();
+    readonly List<int> used = new(), pturns = new(), credit = new();
+    readonly List<ulong> mem = new();
+    readonly List<long> stale = new();
     readonly long[] quota; readonly int[] turnK;
     readonly object mu = new();
-    bool stop;
+    bool stop, flip; int lastOld;
     public readonly int Dbl;
+    /// <summary>Engine 0 calls it at each yield until it starts engine 1 (Go baton.spawn).</summary>
+    public Action? Spawn;
+    public long Turns, MaxTurns;
+    /// <summary>fa2 lane memory ring (Go baton.ring/trk): the live engines' summed bytes at their last checks.</summary>
+    public bool Ring; public ulong RingSum;
+    /// <summary>Go baton.dynMem (exp-594): without the ring, the lane's memory share is split between the live engines.</summary>
+    public bool DynMem;
+    public readonly List<string> Kills = new();
 
     public Baton(bool[] aliveSlots, int dbl)
     {
-        alive = (bool[])aliveSlots.Clone(); Dbl = dbl;
+        Dbl = dbl;
         quota = [1, 1, 0]; turnK = new int[3];
+        foreach (bool a in aliveSlots) AddSlot(a, false);
+    }
+
+    /// <summary>Appends an engine slot (alive from the start) and returns its index.</summary>
+    public int AddSlot(bool isAlive, bool isPlanning)
+    {
+        lock (mu)
+        {
+            ch.Add(new SemaphoreSlim(0)); alive.Add(isAlive); planning.Add(isPlanning); kill.Add(false);
+            used.Add(0); pturns.Add(0); credit.Add(0); mem.Add(0); stale.Add(0);
+            return ch.Count - 1;
+        }
     }
 
     public void Wait(int me) => ch[me].Wait();
@@ -30,16 +56,56 @@ public sealed class Baton
     public void RequestStop() { lock (mu) stop = true; }
     public int Live() { lock (mu) { int n = 0; foreach (bool a in alive) if (a) n++; return Math.Max(n, 1); } }
     public bool Stopped { get { lock (mu) return stop; } }
+    public void SetPlanning(int me, bool v) { lock (mu) planning[me] = v; }
+    public void Report(int me, int cr) { lock (mu) credit[me] = Math.Max(credit[me], cr); }
+
+    /// <summary>Go baton.pickStream: the next stream engine or -1. Planning and trial engines alternate; trial engines run in doubling rounds.</summary>
+    int PickStream()
+    {
+        int pl = -1, tr = -1;
+        for (int i = Old; i < alive.Count; i++)
+            if (alive[i] && planning[i] && (pl < 0 || pturns[i] < pturns[pl])) pl = i;
+        for (int r = 0; r < 24 && tr < 0; r++)
+        {
+            int cum = 2 * ((1 << (r + 1)) - 1);
+            for (int i = Old; i < alive.Count; i++)
+                if (alive[i] && !planning[i] && used[i] < cum && (tr < 0 || credit[i] > credit[tr])) tr = i;
+        }
+        if (pl >= 0 && tr >= 0) { flip = !flip; return flip ? pl : tr; }
+        return pl >= 0 ? pl : tr;
+    }
+
+    bool LiveStream() { for (int i = Old; i < alive.Count; i++) if (alive[i]) return true; return false; }
 
     int Next(int me)
     {
-        for (int k = 1; k <= 3; k++) { int j = (me + k) % 3; if (alive[j] && j != me) return j; }
+        if (me < Old) lastOld = me;
+        if (me < Old && LiveStream()) return PickStream();
+        int from = me >= Old ? lastOld : me;
+        for (int k = 1; k <= Old; k++)
+        {
+            int j = (from + k) % Old;
+            if (j < alive.Count && alive[j] && (j != me || me >= Old)) return j;
+        }
+        if (me >= Old) return PickStream();
         return -1;
+    }
+
+    /// <summary>Marks engine i live; when no other engine lives it also hands i the token (Go baton.add).</summary>
+    public void Add(int i)
+    {
+        lock (mu)
+        {
+            bool alone = Next(i) < 0;
+            alive[i] = true;
+            if (alone) ch[i].Release();
+        }
     }
 
     /// <summary>Hands the token to the next live engine and waits for it back; false = stop.</summary>
     public bool Yield(int me)
     {
+        if (me == 0) Spawn?.Invoke();
         int other;
         lock (mu)
         {
@@ -49,10 +115,39 @@ public sealed class Baton
                 turnK[me]++;
                 quota[me] = 1L << Math.Min(turnK[me], Dbl);
             }
+            Turns++;
+            if (MaxTurns > 0 && Turns >= MaxTurns) stop = true;
+            if (me >= Old) { if (planning[me]) pturns[me]++; else used[me]++; }
             other = Next(me);
         }
         if (other >= 0) { ch[other].Release(); ch[me].Wait(); }
         lock (mu) return !stop;
+    }
+
+    /// <summary>
+    /// Go baton.ringOver (exp-711): engine me reports its tracked bytes and its expansions since its last improvement. The live
+    /// engines share one pool, the lane's share lim: while their sum exceeds it the live engine with the tree that has gone longest
+    /// without improving is retired (it stops at its own next check). A lone engine thus gets the whole share. (The Go lane
+    /// first borrows elastic bytes; the port has no elastic pool.) Reports whether me is retired.
+    /// </summary>
+    public bool RingOver(int me, ulong tb, long staleN, ulong lim)
+    {
+        lock (mu)
+        {
+            mem[me] = tb; stale[me] = staleN;
+            if (kill[me]) return true;
+            ulong sum = 0;
+            for (int i = 0; i < alive.Count; i++) if (alive[i] && !kill[i]) sum += mem[i];
+            RingSum = sum;
+            if (lim == 0 || sum <= lim) return false;
+            int v = -1;
+            for (int i = 0; i < alive.Count; i++)
+                if (alive[i] && !kill[i] && mem[i] > 0 && (v < 0 || stale[i] > stale[v] || (stale[i] == stale[v] && mem[i] > mem[v]))) v = i;
+            if (v < 0) return false;
+            kill[v] = true;
+            if (Kills.Count < 32) Kills.Add($"{v}@{stale[v]}/{mem[v] >> 20}MB");
+            return v == me;
+        }
     }
 
     public void Done(int me, bool solved)
@@ -60,7 +155,7 @@ public sealed class Baton
         int other;
         lock (mu)
         {
-            alive[me] = false;
+            alive[me] = false; mem[me] = 0;
             if (solved) stop = true;
             other = Next(me);
         }

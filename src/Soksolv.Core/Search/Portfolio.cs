@@ -14,8 +14,10 @@ public sealed class PortfolioOptions
     public bool Novelty = true, Pull = true;
     /// <summary>hub-pull and hub-gen lanes (Go laneShares: weight 1 each; wall-clock slices; no meetings with the other lanes yet), and the toward lane (retargeting forward search aimed at the pull lane's best state; needs the pull lane).</summary>
     public bool HubPull = true, HubGen = true, Toward = true;
-    /// <summary>fa2 lane (plan-guided forward FESS: own v2 plan; Go's anytime lane also runs a second engine on the macro lane's plan4 list — not ported).</summary>
+    /// <summary>fa2 lane: Go's anytime lane (plan-guided forward FESS engines on one baton: own v2 plan, the macro lane's plan4 list, a Festival-style plan4, the plan stream); see <see cref="Fa2Options"/>.</summary>
     public bool Fa2 = true;
+    /// <summary>fa2 lane settings (Go FA2* flags); LaneAny = the anytime lane (own plan + the macro lane's plan4 list + Festival-style plan + plan stream), else the plain engine.</summary>
+    public Fa2Options Fa2Options = new();
     /// <summary>factor lane (component planning; joins only boards with >= 2 non-trivial static box components, as Go's factorGate).</summary>
     public bool Factor = true;
     /// <summary>dive lane (landmark-phased greedy backward search; base + A engines on one baton): joins boards whose solved-board peel depth is >= 10 and replaces the reverse lane there (Go -dive, -dive-replace reverse).</summary>
@@ -58,6 +60,7 @@ public static class Portfolio
         ulong unit = po.MemBytes / 100 * 70 / (ulong)weights;
         ulong budget = unit, budget3 = unit * 3;
         FullSolver.ResetRaceShared();
+        var fa2Board = new Fa2PlanBoard();   // Go fa2LanePlan: the macro lane's complete plan4 list for the anytime fa2 lane
         TowardTarget? pullBest = null;
         var shared = new ClusterTable(16); var sharedPen = new ClusterTable(16); var sharedDz = new Search.DeadZone.DeadZoneTable(18);
         SolveResult? winner = null; var all = new List<SolveResult>(); var gate = new object();
@@ -106,7 +109,7 @@ public static class Portfolio
         if (po.Macro)
             Lane("macro", () => FullSolver.SolveMacroLane(rows, new FullOptions
             {
-                NodeBudget = po.NodeBudget, BudgetBytes = budget, Cancel = cancel, SharedClusters = shared, Net = net, MeetOwner = 1,
+                NodeBudget = po.NodeBudget, BudgetBytes = budget, Cancel = cancel, SharedClusters = shared, Net = net, MeetOwner = 1, Fa2Board = po.Fa2 && po.Fa2Options.LaneAny ? fa2Board : null,
                 MacroStage = po.MacroStage, MacroFeatures = po.MacroFeatures, StallScale = timeLimitSec > 0 && timeLimitSec < 600 ? timeLimitSec / 600 : 1.0,
             }, timeLimitSec));
         if (po.Novelty)
@@ -116,11 +119,15 @@ public static class Portfolio
                 MacroStage = po.MacroStage, MacroFeatures = po.MacroFeatures, StallScale = timeLimitSec > 0 && timeLimitSec < 600 ? timeLimitSec / 600 : 1.0,
             }, timeLimitSec));
         if (po.Fa2)
-            Lane("fa2", () => FullSolver.SolveFa2(rows, new FullOptions
+        {
+            var fo = new FullOptions
             {
-                NodeBudget = po.NodeBudget, BudgetBytes = budget, Cancel = cancel, SharedClusters = shared, SharedDeadZone = sharedDz,
+                NodeBudget = po.NodeBudget, BudgetBytes = budget, Cancel = cancel, SharedClusters = shared, SharedDeadZone = sharedDz, Fa2 = po.Fa2Options, Fa2Board = fa2Board,
                 StallScale = timeLimitSec > 0 && timeLimitSec < 600 ? timeLimitSec / 600 : 1.0,
-            }, timeLimitSec));
+            };
+            // Go: the anytime lane (exp-594) in the portfolio; the plain engine with -fa2-lane-any=false
+            Lane("fa2", () => po.Fa2Options.LaneAny ? FullSolver.SolveFa2Lane(rows, fo, timeLimitSec) : FullSolver.SolveFa2(rows, fo, timeLimitSec));
+        }
         if (factorOn)
             Lane("factor", () =>
             {

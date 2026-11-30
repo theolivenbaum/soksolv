@@ -116,6 +116,7 @@ public sealed unsafe partial class FullSolver
             else mPlan = MBuildPackingPlan(4096, planDeadline);
             if (mPlan != null && Feat(4)) mPlan.Dag = CompilePackingDag(mPlan); // installPlanStats: PackingObligations
         }
+        Fa2PublishPlan();
         if (Prof.On) Console.Error.WriteLine($"setup: rooms+plan {clock.ElapsedMilliseconds - tPlan0} ms (before plan: {tPlan0} ms), plan complete={mPlan?.Complete} festPacked={mPlan?.FestPacked} p4 expanded={stats.Plan4Exp} remaining={mPlan?.Remaining}");
         m3 = GC.AllocateArray<uint>(cells, pinned: true);
         m3P = (uint*)System.Runtime.CompilerServices.Unsafe.AsPointer(ref m3[0]);
