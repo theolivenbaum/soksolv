@@ -54,6 +54,7 @@ for (int i = 0; i < args.Length; i++)
                 case "relay-fz-k": relayCfg.FzK = int.Parse(Val()); break;
                 case "relay-end": relayEnd = int.Parse(Val()); break;
                 case "relay-dump": relayCfg.DumpDir = Val(); break;
+                case "relay-first": relayCfg.TrialFirst = long.Parse(Val()); relayCfg.BackFirst = Math.Max(1, relayCfg.TrialFirst / 5); break; // diagnostic (not a Go flag): first post milestones (Go: 100k forward expansions / 20k pull expansions)
                 default: Console.Error.WriteLine($"unknown flag {f}"); return 2;
             }
             break;

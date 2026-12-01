@@ -332,6 +332,8 @@ public sealed class RelayBank
             var rows = GoalRows(Rows, Lv, bx);
             try { var w = Level.Parse(rows); if (w.W != Lv.W || w.H != Lv.H) return false; } catch (InvalidDataException) { return false; }
             var rb = new RootBoard { Boxes = bx, Player = player, Norm = norm, Rows = rows, From = from, On = on, Back = true, Tail = (MPush[])tail.Clone(), Depth = depth, At = Seconds };
+            if (Environment.GetEnvironmentVariable("SOKSOLV_RELAY_BACK_DUMP") is { Length: > 0 } dd) // diagnostic (Go): the child level and its -relay-end cell
+                File.WriteAllText($"{dd}/back-{Boards.Count:00}-{from}-d{depth}-end{player}.xsb", string.Join("\n", rows) + "\n");
             Boards.Add(rb); Posts++; count = Boards.Count;
             Wake();
             return true;

@@ -493,3 +493,19 @@ Code: `Search/Relay/` (`Relay.cs` bank + helpers, `RelayRunner.cs` scheduler + c
 | `bench/relay-parity.py` stock Go (100k/200k milestones) vs C# `-parity`, `-nodes 450000`: Sasquatch_IV_50_42 novelty (5 posts incl. fz), SokHard_163_36 novelty (3), Sasquatch_VI_50_24 novelty (1; at N=230000) + 7 lane/level pairs where the lane solves before 100k (0 posts) | identical |
 | back trial end to end (known solution split in half -> B + suffix; child level solved by the C# portfolio with `RelayEndCell`; composed solution replays OK) | 3/3 levels (`RelayTests.BackTrial_*`) |
 | scheduler with a stub child process: composition, invalid child solution (retried on the doubled slice), infeasible back board retired, pause/resume gate, portfolio with relay on solves and the lane exits | pass |
+
+## Survey and demonstration (shared 4-core Xeon, load average 8-20 from other jobs: counts only, no timing claims)
+Go binary = `.reference` built at HEAD; C# = Native AOT build; both with `-mem 4000 -t 30` (13 of the 30 Go runs used the default `-mem`), the first 30 boards of the "Go solves, C# does not"
+list (`bench/relay-survey.sh`, `bench/relay-survey-summary.py`).
+* **Go**: 7/30 solved in 30 s (fa2 x3, hub-pull x2, pull x2); **relay won 0**. The relay lane ran trials on 4 boards (all hub-pull back posts; 2 of them retired as `infeasible`
+  in 0.1-0.2 s by the child's two backward lanes) and found nothing. At `-t 60` on 21 other boards (Go solve time 17-130 s in the reference list): 4 solved, relay won 0, trials on 3.
+  Reason: a trial needs `phi x elapsed >= 2.3 s`, i.e. >= ~18.4 s of run time, each trial is 2 s of work and a board gets its second attempt (4 s) only after another ~30 s of bank.
+* **C#**: 0/30 solved in 30 s (these boards are C#-unsolved by construction: the fa2 anytime lane and a few hub details are not ported; relay is not the cause), relay trials ran on 19/30
+  boards (more posts than Go in the same window: the C# lanes reach 100k expansions earlier on this loaded machine), 0 relay wins. Back trials agree with Go: on the 4 child levels
+  of SokHard_163_36 that C# posted (`SOKSOLV_RELAY_BACK_DUMP`), Go and C# both answer `infeasible` (`-relay-end`); on Sven_Egevad_Sharpen#123 both retire the hub-pull tip as infeasible.
+* **Residual children solve in both**: the 5 boards novelty posts on Sasquatch_IV_50_42 (`-relay-dump`), run as stand-alone levels with `-t 10` and no relay: Go solves 4/5 in
+  0.04-0.25 s (hub-pull/reverse), C# 4/5 in 0.05-0.12 s (reverse); the 5th (the first post) is unsolved by both. These are exactly the boards a relay trial turns into a win.
+* **A relay win end to end** (C# AOT, real child process, non-default diagnostic settings): `Sasquatch_IV_50_42`, `-no-full -no-reverse -no-pull -no-hub-pull -no-hub-gen -no-toward -no-fa2`
+  (macro + novelty + relay only), `-relay-first 3000 -relay-phi 5 -relay-unit 1`: without relay `strategy: macro`, 4.45 s; with relay the 4th trial (a `macro-fz` residual) is solved by the child's novelty
+  lane in 0.38 s and the run ends at 3.56 s with `strategy: relay`, 465 pushes, solution verified on the original level by the CLI. (With all lanes on, `pull` solves this board in < 1 s, so relay never gets to run.)
+* Cost model check: SokHard_163_36 with `-relay-phi 5` (diagnostic) spends 5.7 s of trials and the run takes 8.0 s instead of 2.3 s: the parent hold works as intended (trials are exclusive).
