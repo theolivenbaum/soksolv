@@ -33,6 +33,21 @@ public sealed unsafe partial class FullSolver
             net.Back.Post(new Meeting { Boxes = cur.ToArray(), Player = nodes.Player(id), Prefix = prefix, At = MeetNet.EndCell(prefix, lv.Player, W), From = meetMacro ? "macro" : "full" });
         }
         meetPending.Clear();
+        if (candRefs != null)
+        {
+            foreach (var (ck, cnp) in pendCands)
+            {
+                if (meetPosted >= MeetNet.MaxMeetPosts) break;
+                if (!candRefs.TryGet(ck, out ulong r)) continue;
+                string prefix = CandPrefix(r);
+                if (prefix == "") continue;
+                CandRefs.Unpack(r, out int p, out int bi, out int bt, out _);
+                nodes.Unpack(p, cur); cur[bi] = bt;
+                meetPosted++;
+                net.Back.Post(new Meeting { Boxes = cur.ToArray(), Player = cnp, Prefix = prefix, At = MeetNet.EndCell(prefix, lv.Player, W), From = "macro" });
+            }
+        }
+        pendCands.Clear();
     }
 
     /// <summary>Resolves meetings posted by the backward search: a posted state in this table joins our path to it with the backward pushes from it. occ must be clear.</summary>
@@ -48,12 +63,29 @@ public sealed unsafe partial class FullSolver
             for (int w = 0; w < nodes.Nw; w++) ckey[w] = 0;
             foreach (int b in m.Boxes) Flip(b);
             int id = nodes.Find(ckey, m.Player, nodes.HashOf(m.Boxes, m.Player), out _, out _);
-            if (id < 0) continue;
+            if (id < 0)
+            {
+                // a candidate child that was never stored: resolve through its reference (Go confirmMail refGet branch)
+                if (candRefs != null && candRefs.TryGet(net.Fwd.Key(m.Boxes, m.Player), out ulong cr))
+                {
+                    string cp = CandPrefix(cr);
+                    if (cp != "")
+                    {
+                        net.Fwd.Confirm();
+                        int cat = MeetNet.EndCell(cp, lv.Player, W);
+                        string ctail = MeetNet.Complete(wall, W, m.Boxes, cat, m.Tail);
+                        if (ctail != "" || m.Tail.Length == 0) return cp + ctail;
+                    }
+                }
+                if (PrevTrees != null) foreach (var pt in PrevTrees) if (pt.ResolveMailRetained(m, net) is { } ps) return ps;
+                continue;
+            }
             net.Fwd.Confirm();
             string prefix = MeetRecon(id);
             int at = MeetNet.EndCell(prefix, lv.Player, W);
             string tail = MeetNet.Complete(wall, W, m.Boxes, at, m.Tail);
             if (tail != "" || m.Tail.Length == 0) return prefix + tail;
+            if (PrevTrees != null) foreach (var pt in PrevTrees) if (pt.ResolveMailRetained(m, net) is { } ps2) return ps2;
         }
         return null;
     }

@@ -29,6 +29,7 @@ public sealed unsafe partial class FullSolver
             return;
         }
         mReopening = maux[id].MvOff > 0;
+        candXorValid = false;
         mGid = -1; mPB0 = mPT0 = mPPlayer = -1; mRevP = nodes.Parent(id);
         if (Feat(6))
         {
@@ -587,6 +588,7 @@ public sealed unsafe partial class FullSolver
         if (dead == 0)
         {
             stats.Generated++;
+            if (opt.Net != null && !mReopening) PublishCandidate(cur, i, t, k & 3);
             int plen = mbdep[k];
             tp = Prof.Start();
             CandMemo* cm = null;
@@ -886,7 +888,7 @@ public sealed unsafe partial class FullSolver
             if (MExpired()) return new SolveResult { Reason = "timeout", Nodes = expanded };
             if (opt.PublishBest != null && pull && (expanded & 127) == 0) PublishPullBest();
             if (rback != null && pull) RelayBackPoll(); // exp-761: hub-pull's back posts
-            if (opt.Net != null && (expanded & 255) == 0 && (pull ? PullMeetCheckMail() : MeetCheckMail()) is { } met) return new SolveResult { Solved = true, Solution = met, Nodes = expanded };
+            if (opt.Net != null && (expanded & 255) == 0 && (pull ? PullMeetCheckMail() : MeetCheckMail() ?? opt.MeetDrain?.Invoke()) is { } met) return new SolveResult { Solved = true, Solution = met, Nodes = expanded };
             if (opt.StallFinish && opt.NodeBudget == 0 && mRows != null && mStallTries < 3 && mBest > 0)
             {
                 long now = clock.ElapsedMilliseconds;
@@ -911,7 +913,7 @@ public sealed unsafe partial class FullSolver
             foreach (int b in cur) { SetOcc(b, true); h += dist[b]; }
             expanded++; mExpandedN++;
             if (bat != null && (mExpandedN & 1023) == 0 && !bat.Yield(batMe)) return new SolveResult { Reason = "stopped", Nodes = expanded };
-            if ((expanded & 255) == 0 && opt.BudgetBytes > 0 && (ulong)(nodes.Bytes + mmv.Bytes + mmvScore.Bytes + maux.Bytes) + (opt.PeerBytes?.Invoke() ?? 0) > opt.BudgetBytes / (ulong)(bat?.Live() ?? 1))
+            if ((expanded & 255) == 0 && opt.BudgetBytes > 0 && (ulong)(nodes.Bytes + mmv.Bytes + mmvScore.Bytes + maux.Bytes + CandRefBytes) + (opt.PeerBytes?.Invoke() ?? 0) > opt.BudgetBytes / (ulong)(bat?.Live() ?? 1))
                 return new SolveResult { Reason = "memory", Nodes = expanded };
             if (opt.RelayBank != null && RelayPoster) RelayNote(id, cur); // exp-744/747: relay posts (Go relayNote)
             int pl = nodes.Player(id);
@@ -945,7 +947,7 @@ public sealed unsafe partial class FullSolver
             }
             DeferReopen(id);
             foreach (int b in cur) SetOcc(b, false);
-            if (meetPending.Count > 0) { if (pull) PullMeetPost(cur); else MeetPost(cur); }
+            if (meetPending.Count > 0 || pendCands.Count > 0) { if (pull) PullMeetPost(cur); else MeetPost(cur); }
             if (cid < 0) continue;
             MNoteBest(cid);
             if (tgt != null && ch != 0 && OnTarget(child))

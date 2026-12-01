@@ -155,6 +155,7 @@ var opt = new FullOptions
     bool Sw(string k) => hfSwitches.TryGetValue(k, out bool v) ? v : bundle;
     opt.HfNoReturn = Sw("hf-no-return"); opt.HfFestCorral = Sw("hf-fest-corral"); opt.HfFrozenMatch = Sw("hf-frozen-match"); opt.HfFestSched = Sw("hf-fest-sched");
     opt.HfUnweighted = Sw("hf-unweighted"); opt.HfMatchFirst = Sw("hf-match-first"); opt.HfOneAdvisor = Sw("hf-one-advisor"); opt.HfBestFest = Sw("hf-best-fest"); opt.HfFestIneff = Sw("hf-fest-ineff");
+    opt.HfMeet = !noMeet; opt.HfNoDrain = hfSwitches.TryGetValue("hf-no-drain", out bool hnd) && hnd;
     opt.HfDiagDead = !hfSwitches.TryGetValue("diag-dead", out bool dd) || dd;
 }
 SolveResult Run(string[] r, double tl)

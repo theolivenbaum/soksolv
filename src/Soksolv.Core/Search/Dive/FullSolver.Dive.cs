@@ -490,13 +490,13 @@ public sealed unsafe partial class FullSolver
         SetOcc(b, false); SetOcc(c.T, true);
         int np = fbits ? DiveFlood(PlayerAfter(c.T, dirs[c.Side])) : Reach(PlayerAfter(c.T, dirs[c.Side]), mark2);
         ulong zh = parentHash ^ nodes.ZBox(b) ^ nodes.ZBox(c.T) ^ nodes.ZPlayer(nodes.Player(id)) ^ nodes.ZPlayer(np);
-        int cid = DiveAdd(zh, np, id, b, (sbyte)c.Side, nodes.G(id) + c.Plen);
+        int cid = DiveAdd(zh, np, id, b, (sbyte)c.Side, nodes.G(id) + c.Plen, child);
         SetOcc(c.T, false); SetOcc(b, true);
         return cid;
     }
 
     /// <summary>add for the dive: only what the pull path reads (transposition table, tail). A duplicate reached by a shorter path is reparented.</summary>
-    int DiveAdd(ulong zh, int player, int parent, int from, sbyte dir, int g)
+    int DiveAdd(ulong zh, int player, int parent, int from, sbyte dir, int g, ReadOnlySpan<int> boxes)
     {
         int id = nodes.Find(ckey, player, zh, out int slot, out uint fp);
         if (id >= 0)
@@ -511,6 +511,7 @@ public sealed unsafe partial class FullSolver
         id = nodes.Insert(slot, fp, ckey, player);
         mLastAdded = id;
         nodes.Parent(id) = parent; nodes.From(id) = (ushort)from; nodes.Dir(id) = dir; nodes.G(id) = g;
+        if (opt.Net != null) PullMeetAdd(id, boxes, player);   // the dive is a pull-view search: it fills the backward perimeter and probes the forward one (Go diveAdd)
         if (nodes.NeedsGrow)
         {
             if (opt.BudgetBytes > 0 && DiveBytes() + (ulong)nodes.TableSlots * 16 > opt.BudgetBytes / (ulong)(bat?.Live() ?? 1)) mMemFull = true;
@@ -535,7 +536,7 @@ public sealed unsafe partial class FullSolver
         {
             var pv = PullView(lv, out var roots, out var spread, opt.RelayEnd);
             var o = opt.Clone();
-            o.Pull = true; o.Penalties = false; o.MacroStage = 1; o.MacroFeatures = 0; o.Net = null;
+            o.Pull = true; o.Penalties = false; o.MacroStage = 1; o.MacroFeatures = 0; o.BackOwner = DiveOwner;
             var s = new FullSolver(pv, o) { spreadDist = spread, realPlayer = lv.Player, pullRoots = roots, diveOn = true, diveA = a, bat = baton, batMe = me };
             if (opt.NodeBudget > 0 && div > 1) s.nodeLimitOverride = Math.Max(opt.NodeBudget / div, 1);
             s.diveOpt = dopt;
@@ -601,7 +602,7 @@ public sealed unsafe partial class FullSolver
             int p0 = Reach(rp, mark);
             for (int x = 0; x < nodes.Nw; x++) ckey[x] = 0;
             foreach (int b in start) Flip(b);
-            DiveAdd(nodes.HashOf(start, p0), p0, -1, -1, -1, 0);
+            DiveAdd(nodes.HashOf(start, p0), p0, -1, -1, -1, 0, start);
         }
         foreach (int b in start) SetOcc(b, false);
         mStarted = true;
@@ -646,6 +647,7 @@ public sealed unsafe partial class FullSolver
             {
                 lastMem = now;
                 if (opt.BudgetBytes > 0 && DiveBytes() > opt.BudgetBytes / (ulong)(bat?.Live() ?? 1)) return new SolveResult { Reason = "memory", Nodes = expanded };
+                if (opt.Net != null && PullMeetCheckMail() is { } met) return new SolveResult { Solved = true, Solution = met, Nodes = expanded };   // Go: checkMail every 50 ms
             }
             if (!DivePop(out int id)) return new SolveResult { Reason = "exhausted", Nodes = expanded };
             expanded++; mExpandedN++;
@@ -715,8 +717,12 @@ public sealed unsafe partial class FullSolver
                 }
             }
             foreach (int b in cur) SetOcc(b, false);
+            if (meetPending.Count > 0) PullMeetPost(cur);
         }
     }
+
+    /// <summary>Go DiveOwner: the dive lane's backward mailbox.</summary>
+    public const int DiveOwner = 6;
 
     static int B2I(bool b) => b ? 1 : 0;
 }

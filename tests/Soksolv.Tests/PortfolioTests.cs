@@ -18,6 +18,19 @@ public class PortfolioTests
         Assert.Null(Verifier.CheckSolution(rows, r.Solution));
     }
 
+    /// <summary>Boards the Go portfolio wins with its `toward` lane (testdata; Life_39 and Sven_1623_829 need 25-150 s, see docs/lanes.md): the portfolio, with meetings
+    /// through the dense perimeter, solves them and the solution replays on the original level.</summary>
+    [Theory]
+    [InlineData("Sven_1623_826")]
+    [InlineData("Sven_1623_827")]
+    public void Portfolio_SolvesTowardBoards(string level)
+    {
+        var rows = TestData.Rows(level);
+        var r = Portfolio.Solve(rows, new PortfolioOptions { MemBytes = 4096UL << 20 }, 60);
+        Assert.True(r.Solved, r.Reason);
+        Assert.Null(Verifier.CheckSolution(rows, r.Solution));
+    }
+
     [Fact]
     public void Portfolio_HandlesStartsSolvedLevel()
     {

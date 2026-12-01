@@ -129,7 +129,7 @@ the hub family). Estimate ~1.5k Go lines; it is the first thing to port once the
 * Tests: `MeetTests.cs` (key order independence, add/has/growth, mailbox cap/drop, `Complete`, portfolio with meetings solves+verifies).
 * **Not exact Go parity:** meetings are timing dependent in Go as well (threads), so no node-count parity exists; the check is that
   every meeting yields a verified solution and that the lane parities (`-nodes` mode, no net) are unchanged (they are: tests green).
-* Not ported from the Go meeting protocol: candidate references for lazily generated children (`pendCands`/`refGet`/`reconstructRef`,
+* Not ported at the time (done since, see 'toward lane: meetings via candidate references' at the end): candidate references for lazily generated children (`pendCands`/`refGet`/`reconstructRef`,
   exp-659), `RetainFwdMail` previous-tree mail, `Best` target publishing (`publishPullBest`/`StoreBest`; the table slot exists in `MeetNet.Best`).
 
 ## Done: diagonal-chain deadlocks (`Search/DiagDead.cs`)
@@ -449,7 +449,7 @@ budget, forward trees count the generator and the other context against `BudgetB
 (reverse 3, full 3, every other lane 1). `toward` = `SolveTowardLane` (Go main.go "toward": waits for the pull lane's published best state — `FullOptions.PublishBest`, Go `publishPullBest`, at most
 every 100 ms — builds a target-mode macro engine, retargets (`RetargetTo`, tree <= 16384 nodes) after a doubling minimum slice 500 ms << (runs-1) when a newer target exists). Meetings: the hub lanes'
 forward trees probe/post on `Net` (`MeetOwner` 4 = hub-gen, 5 = hub-pull; `MeetNet` has 6 mailboxes), hub-pull's pull tree and `festbAlternate`'s pull tree add to `Net.Back` (`BackOwner` 5 / 4) and
-complete meetings between forward slices (`PullDrain`; Go: a drain goroutine). The toward lane itself does not meet (Go does) and `RetainFwdMail`/`prevTrees` are not ported.
+complete meetings between forward slices (`PullDrain`; Go: a drain goroutine). (The toward lane meets and keeps `RetainFwdMail` previous trees since the 17th fork, see the last section.)
 
 **Not ported / known gaps.** The generator-only config of the lane never runs the pull search (as Go); `-hub-inject`, `relayBack`, the idle-ring record keeping (`hubRec`, trace extras), `RetainFwdMail`
 (mail-only), elastic memory (`budgetP` shares by lane), the toward lane's meetings and `towardStop` mid-slice polling (here: 50 ms slices).
@@ -552,3 +552,42 @@ The task "port pfOn/hubrace/hubstrata" was already done in the 15th fork (see ab
 * **Node-slice parity** (`bench/hub-ref/build.sh`, `SOKSOLV_NODESLICES=K ... -nodes N -no-meet -lane-revive=false`): K=1 N=3000 and K=100 N=800 give identical HUBRACE counters (`pull=1 base=4096 ... strata=1`, `pull=100 base=4096 ... strata=32`), both unsolved (node-slice runs never stall-finish, as Go). Goldens in `HubTests`. C# runs these 2x faster than Go (9.2 s vs 18.9 s for K=1).
 * **Solo `-strategy hub-pull` is timing sensitive**: Go solves Haikemono #3 solo in ~5 s because setup eats its first 250 ms pull slice (pull=0/1). The C# AOT build finishes setup inside the slice and expands 7+ pulls, so the base tree aims at a different target and its three stall finishes fail; the solo C# lane then does not solve in 60 s. In the portfolio (CPU shared by 8 lanes) the setup is slower and the C# lane behaves like Go's. Both are wall-clock lucky; a deterministic variant would pin the first pull slice to zero expansions (not done: Go does not).
 * Other boards where Go's portfolio reports `hub-pull` (12 s): Haikemono #3 and #11 (11 is a 4-way tie with novelty/macro/pull/reverse in C#), SokHard_163_23 (C# also hub-pull, 0.43 s), SokHard_163_36 (Go 9.4 s hub-pull; C# 4.2 s by reverse), Holland_81_27, Dive_Grigr2001_100_48 (C# wins them with macro/full, faster).
+
+## toward lane: meetings via candidate references, retained trees (17th fork)
+
+The portfolio `toward` lane (`SolveTowardLane`, ported in the 16th fork) did not meet: it only stored nodes in the perimeter. Go publishes **every alive candidate child**
+a macro engine generates (`DensePerimeter` + `CleanPerimeter`, exp-179/288, both default on) into the searcher's perimeter together with a reference
+(`publishCandidate`, `fess_pull.go`): `key -> (parent node, box index, target cell, final push side)` in a flat open-addressing table (`refPut`, first reference wins), so a
+meeting on a child that was **never stored** resolves by replaying the box macro from the parent. That is what lets the forward toward tree and the live pull tree
+meet through the (large) set of generated-but-unstored states, and it is what solved Life #39 / Sven_1623 #829 in Go. Ported:
+
+* `Search/Meet/CandRefs.cs`: the reference table (native memory, no GC heap; key words/pack layout as Go's `packRef`). `Search/Meet/FullSolver.CandMeet.cs`: `PublishCandidate`
+  (called from `MVisit` for every alive candidate when the search has a net and is not re-opening a window; key computed incrementally from the parent's box-key xor + moved box + `mCandNP`),
+  `CandPrefix` (= Go `reconstructRef`: parent's prefix + the box macro, forward trees) and `CandTail` (= Go `candTail`: macro reversed + the parent's tail, pull trees).
+* Forward trees (`macro`, `novelty`, `toward`, hub forward trees): `pendCands` -> `MeetPost` after the pending node hits (Go order), `MeetCheckMail` resolves a posted state that is not stored through `refGet`.
+  Pull trees: `PullMeetPost` posts candidate hits first (Go order), `PullMeetCheckMail` resolves unstored states through `candTail` (`pullResolve`).
+* `RetainFwdMail` (exp-288): when the toward lane starts a fresh tree instead of reusing the old one (tree > 16384 nodes, memory-full, other box count) the old tree is compacted
+  (`CompactForMail` = Go `compactForMail`: drops move arenas, frontier, scores; keeps the node store and the references) and kept (at most 4); the new tree resolves received meetings against
+  them as well (`ResolveMailRetained`); their bytes count against the lane budget (`PeerBytes`). `FullOptions.RetainFwdMail`.
+* The reference table's bytes are charged to the tree's tracked memory (`CandRefBytes`).
+
+**Parity (exact, deterministic): `hf` with meetings.** Go's `hf` runs the toward search with the meeting network on and a drain goroutine (races the toward search, so not reproducible). The patched
+Go copy `bench/toward-ref/build.sh` (`SOKSOLV_HF_NODRAIN=1`) disables the goroutine and drains the pull mailbox once after the toward phase, printing both trees' candidate-reference tables (count +
+order-independent checksum of every key/reference pair), the number of meetings the toward tree posted and the perimeter counters. C#: `-strategy hf -hf-no-drain` (meetings are on unless `-no-meet`;
+without `-hf-no-drain` the pull mailbox is also drained every 256 toward expansions). `bench/toward-parity.py "" "" N [list]` compares solved, expanded, pushes, pull/toward stored, ref counts and checksums,
+posted/confirmed/dropped: **testdata 24/24 identical at N=3000** (see todo.md for the other sizes); golden `tests/Soksolv.Tests/golden/toward_meet_6000.txt` (`TowardTests.HfMeet_MatchesGoCandidateReferencesAndMeetings`,
+written by `bench/toward-golden.py` from Go, not by hand). Meeting races between real threads (the actual portfolio) are timing dependent in Go as well; there the check is that every joined solution verifies.
+
+
+
+**Dive perimeter meetings (needed by the toward lane on gated boards).** On Sven_1623 #829 (dive gated) Go's three winners over three runs (toward, dive, novelty at 136-143 s, all with the toward trace's
+`met` set) resolved one and the same meeting posted by the **dive** lane: the dive is a pull-view `newPullSolver` (`s.dive`), so its stored nodes fill `meet.Back`, probe `meet.Fwd`, are posted to every forward
+mailbox with their pull tails (`pullPostMeetings`) and its loop polls `pullCheckMail` every 50 ms (owner `DiveOwner = 6`; 7 backward mailboxes when the lane runs). The C# dive had none of that, so on
+this board no backward lane other than `pull` ever hit the forward perimeter: three C# runs (150/300/450 s) never solved it. Ported: `DiveAdd` -> `PullMeetAdd` (the dive publishes no candidate children, as Go),
+`PullMeetPost` after each expansion, `PullMeetCheckMail` every 50 ms, `Net`/`BackOwner = DiveOwner` for both engines of the pair (`SolveDive` clears nothing now; the CLI `-strategy dive` has no net, so its parity is unchanged),
+`MeetNet` with 7 backward mailboxes when the dive is on, and the perimeter size cap from Go's rule (`2^logSize` slots, largest with `8 << (logSize+1) <= mem/32`; `SOKSOLV_MEET_LOGSIZE` overrides it for experiments).
+Result (AOT, `-t 250 -mem 12000`, shared 4-core machine, load 1-9): Sven_1623 #829 solved in 73 s (toward; posted to forward 5, confirmed 2), 75 s (full), 68 s (toward) vs Go 141 s (toward), 136 s (dive),
+143 s (novelty); Life #39: C# 25.7 / 25.9 s (toward) vs Go 46.1 / 47.2 s (toward). Other Go `toward` winners now in testdata: Life_38 (13 s in Go), Sven_1623_826 (0.3 s), Sven_1623_827 (0.7 s).
+
+Not ported: the toward lane's `relayFix`/`rootOf`/`relayPick` (relay walls), elastic memory shares (`budgetP`), candidate publishing by the dive/fa2/hub-gen *generator* trees (Go: none either for dive; fa2/hub-gen generators have their own stores).
+
