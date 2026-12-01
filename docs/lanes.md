@@ -498,10 +498,10 @@ Code: `Search/Relay/` (`Relay.cs` bank + helpers, `RelayRunner.cs` scheduler + c
 Go binary = `.reference` built at HEAD; C# = Native AOT build; both with `-mem 4000 -t 30` (13 of the 30 Go runs used the default `-mem`), the first 30 boards of the "Go solves, C# does not"
 list (`bench/relay-survey.sh`, `bench/relay-survey-summary.py`).
 * **Go**: 7/30 solved in 30 s (fa2 x3, hub-pull x2, pull x2); **relay won 0**. The relay lane ran trials on 4 boards (all hub-pull back posts; 2 of them retired as `infeasible`
-  in 0.1-0.2 s by the child's two backward lanes) and found nothing. At `-t 60` on 21 other boards (Go solve time 17-130 s in the reference list): 4 solved, relay won 0, trials on 3.
+  in 0.1-0.2 s by the child's two backward lanes) and found nothing. At `-t 60` on 21 boards of the same list (Go solve time 17-130 s in the reference list): 3 solved (fa2), relay won 0, trials on 3 boards (Life#39: a hub-pull back tip then a novelty board, 2 s each, both unsolved; Sasquatch_VI_50#18; Sven_Egevad_Sharpen#123 retired as infeasible).
   Reason: a trial needs `phi x elapsed >= 2.3 s`, i.e. >= ~18.4 s of run time, each trial is 2 s of work and a board gets its second attempt (4 s) only after another ~30 s of bank.
 * **C#**: 0/30 solved in 30 s (these boards are C#-unsolved by construction: the fa2 anytime lane and a few hub details are not ported; relay is not the cause), relay trials ran on 19/30
-  boards (more posts than Go in the same window: the C# lanes reach 100k expansions earlier on this loaded machine), 0 relay wins. Back trials agree with Go: on the 4 child levels
+  boards (Go's JSON only reports a relay trace when a trial ran or the lane stopped in time, so Go's per-board post counts for the untried boards are not known from this survey), 0 relay wins. Back trials agree with Go: on the 4 child levels
   of SokHard_163_36 that C# posted (`SOKSOLV_RELAY_BACK_DUMP`), Go and C# both answer `infeasible` (`-relay-end`); on Sven_Egevad_Sharpen#123 both retire the hub-pull tip as infeasible.
 * **Residual children solve in both**: the 5 boards novelty posts on Sasquatch_IV_50_42 (`-relay-dump`), run as stand-alone levels with `-t 10` and no relay: Go solves 4/5 in
   0.04-0.25 s (hub-pull/reverse), C# 4/5 in 0.05-0.12 s (reverse); the 5th (the first post) is unsolved by both. These are exactly the boards a relay trial turns into a win.
