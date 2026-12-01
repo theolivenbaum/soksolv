@@ -27,6 +27,7 @@ public static class ReverseRunner
         for (int phase = 0; ; phase++)
         {
             var o = Clone(template); o.Phase = phase; o.CellsAfterSec = cellsAfter;
+            if (Relay.RelayAmbient.End is { } rend && rend.Matches(lv)) o.RootCell = rend.Cell + 1; // exp-761 back-trial child: only the suffix's player region is a root
             tweak?.Invoke(o);
             long begun = sw.ElapsedMilliseconds;
             SolveResult r;

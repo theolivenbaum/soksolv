@@ -18,7 +18,7 @@ public sealed unsafe partial class FullSolver
     int[] pullRoots = [];    // pull: root player cells, one per zone of the solved position
 
     /// <summary>Go newPullSolver: boxes on the goals, the start squares as goals, one root per player zone of the solved position.</summary>
-    public static Level PullView(Level lv, out int[] roots, out int[] spread)
+    public static Level PullView(Level lv, out int[] roots, out int[] spread, Relay.RelayEnd? relayEnd = null)
     {
         int cells = lv.Cells, w = lv.W;
         var start = new bool[cells];
@@ -28,7 +28,7 @@ public sealed unsafe partial class FullSolver
         for (int c = 0; c < cells; c++) if (lv.Goal[c]) { goalsL.Add(c); occ0[c] = true; }
         int[] dirs = [-w, w, -1, 1];
         var seen = new bool[cells];
-        var rootsL = new List<int>();
+        var rootsL = new List<int>(); int endRoot = -1;
         var q = new List<int>();
         for (int c = 0; c < cells; c++)
         {
@@ -41,7 +41,9 @@ public sealed unsafe partial class FullSolver
                     int y = q[i] + d;
                     if (!lv.Wall[y] && !occ0[y] && !seen[y]) { seen[y] = true; q.Add(y); }
                 }
+            if (relayEnd != null && relayEnd.Matches(lv) && q.Contains(relayEnd.Cell)) endRoot = c; // exp-761 back-trial child: the suffix starts in this region
         }
+        if (endRoot >= 0) { rootsL.Clear(); rootsL.Add(endRoot); } // only that region is a root
         roots = [.. rootsL];
         var pv = new Level { W = lv.W, H = lv.H, Wall = lv.Wall, Goal = start, Boxes = [.. goalsL], Player = rootsL.Count > 0 ? rootsL[0] : lv.Player };
         // push distance from each cell to the real goals (0 on a goal, 0 where no goal is reachable): the spread feature
@@ -67,7 +69,7 @@ public sealed unsafe partial class FullSolver
         Level lv;
         try { lv = Level.Parse(rows, opt.CloseHoles); }
         catch (InvalidDataException e) { return new SolveResult { Reason = e.Message }; }
-        var pv = PullView(lv, out var roots, out var spread);
+        var pv = PullView(lv, out var roots, out var spread, opt.RelayEnd);
         var o = opt.Clone();
         o.Pull = true; o.Penalties = false; o.MacroStage = 5;
         o.MacroFeatures = opt.MacroFeatures & (1 | 8 | 64 | 128); // windows, corridor flow (push-only), rev-groups, pair-side (push-only); no corral/displacement/plan features

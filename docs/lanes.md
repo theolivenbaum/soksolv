@@ -473,3 +473,75 @@ complete meetings between forward slices (`PullDrain`; Go: a drain goroutine). T
   (C# solved Sasquatch_50 #30 3/3, #39 1/3, Sasquatch_VII_50 #38 3/3 where Go did not; Go solved Sasquatch_VII_50 #27 3/3 where C# did not — scheduling-sensitive levels).
   Time per solved level is higher in C# on the quick levels (JIT start ~0.1-0.5 s; e.g. SokEvo_107_55 0.28 s vs 0.40 s) and comparable on the slow ones (Holland_81_43 3.5 s vs 4.5 s).
   Peak memory (reported tree bytes): Holland_81_43 38 vs 27 MB, Grigr2002_40_24 26.5 vs 25.6 MB.
+
+
+---
+
+# relay lane (`relay`, Go relay.go / relaytrial.go / relayback.go / relaysupply.go; exp-744/747/761/767)
+
+Code: `Search/Relay/` (`Relay.cs` bank + helpers, `RelayRunner.cs` scheduler + child process, `FullSolver.Relay.cs` solver hooks), small hooks in
+`Macro/FullSolver.MacroOpen.cs` (note per expansion, 50 ms back poll), `Hub/FullSolver.HubRace.cs` (back state, final step), `Pull/FullSolver.Pull.cs`
+(`PullView(..., RelayEnd)`), `Reverse/*` (`RootCell`), `Portfolio.cs` (bank, lane thread, back-trial filter), `Program.cs` (flags).
+
+## What the lane is, when it runs (analysis of the Go code, default flags)
+* It is **not a search**. It is a weight-0 portfolio slot (`shares["relay"] = 0`, no memory share, no core of its own; `laneShares` does not list it) that exists
+  whenever `-relay-trial` (default **on** since 2026-11-13) and the run is the full portfolio (`-strategy all`). In every Go JSON the lane is listed; on a
+  winner other than `relay` its summary is a bare `{end: "stopped", ms: 0}` and the trials are copied into the *winner's* `extra.relay`.
+* **Posters.** The macro (laneID 1, both engines) and novelty (laneID 5) lanes track their best live board (most boxes on goals, ties smaller h) and, at 100k lane
+  expansions and then at every doubling, post it with the moves from the start (`relayNote` -> `relayFlushID`: `frozen(b)` boxes on goals become walls = the
+  *residual*; a post needs `residualLive`: every residual box reaches a residual goal alone + perfect matching). `-relay-fzset` (default on) additionally keeps the
+  best board per distinct frozen-on-goal set (within 2 boxes of the best) and posts up to 3 more per milestone (`-fz` posts). `-relay-back` (default on): the
+  hub-pull lane scans its pull tree into two strata tables (v0, v1), and at 20k pull expansions (then doubling) and when its pull tree ends posts the deepest unposted
+  tip B with the backward suffix (B -> goals pushes). At most 64 posts (12 back). Forward posts are deduplicated by (box set, normalised player).
+* **Scheduler** (`relayRun`, 250 ms tick): bank = `phi x elapsed` (phi = 0.125). Board order: every first attempt before any retry (`-relay-fresh-first`), forward
+  before back, newest first; a board's attempt k gets a slice of `unit x 2^k` (unit 2 s); a trial starts only when `phi*elapsed - spent >= slice + over` (over = largest
+  wall past a slice seen, 0.3 s), i.e. **not before ~18.4 s of run time**, and never in the last second. Back posts get one attempt. The trial is a **child process of
+  the same binary** running the whole portfolio on the post's rows for `slice - 0.25 s` and killed at `slice + 0.35 s`; meanwhile the parent drops to
+  `GOMAXPROCS(1)` and the child gets the parent's `-procs` (so the pair never runs more threads than without relay). Child `-mem` = 12.5% of the parent's (the trial waits
+  while mapped memory + that exceeds 90% of `-mem`). Forward trial: child rows = original rows with X's boxes/player and the residual walls; solution = prefix + child's
+  moves. Back trial: child rows = original walls/boxes/player with **goals = B**, `-relay-end=<suffix player cell>`: the child's backward lanes (pull view, reverse lane)
+  root only in that player region, a forward solution must end in it (`relayEndOK`), and both backward lanes "exhausted" = `infeasible` (the board is retired); the composed
+  solution is the child's moves + `meet.Complete` walk of the suffix (a region miss posts the child's end board as a forward board instead). Everything is verified on the original
+  level; the winner is reported as lane `relay`.
+* **Gating consequence.** The lane only ever does anything in runs longer than ~20 s, and each trial is >= 2 s of full-portfolio work on a board the main portfolio
+  already reached: it matters for the long tail, not for the typical (< 10 s) board. `-revive-root` (the older exp-744 variant: odd ring restarts of every lane start from a
+  posted board) is **off** by default in Go and not ported; `-relay-fa2`, `-relay-back-pull` (pull lane back posts), `-revive-root-*`, `-relay-dump`-census flags are off by default.
+
+## C# port: what is the same, what differs
+* Same: posting rules and milestones, residual construction (`RootRows`/`GoalRows`/`ResidualLive`), strata tips, board ranking, slice / bank arithmetic, child protocol (`-relay-child`
+  exits when stdin closes, `-relay-end`, `-no-relay` for the child), end-region filter, infeasible retirement, composition, flags `-relay-trial[=false]`, `-no-relay`, `-relay-phi`,
+  `-relay-unit`, `-relay-child-mem`, `-relay-back`, `-relay-fzset`, `-relay-fz-k`, `-relay-fresh-first`, `-relay-dump DIR`. The posts are **byte-identical to Go's** (see below), and
+  on Life#39 (OTS) a 60 s run posts the same two boards as Go (hub-pull back tip depth 30 / suffix 190 / 9 on goals, then a novelty board with a 903-move prefix).
+* `GOMAXPROCS(1)` for the parent has no .NET equivalent: during a trial the parent's lanes are *held* at their next `CancelFlag.Stopped` poll (`CancelFlag.Pause/Resume`;
+  the relay lane polls `Raw`); a cancel releases them. The child gets the whole machine, the parent's lanes lose the same wall time as in Go.
+* Library default is relay **off** (`PortfolioOptions.Relay == null`; the child process is the CLI image); `Soksolv.Cli` turns it on unless `-no-relay` / `-relay-trial=false`.
+* The relay lane thread also ends when every other lane has ended (Go would wait for its 100-year deadline on an unsolvable `-t 0` run).
+* Back-trial children: a *forward* lane (full/macro/novelty/fa2) that solves the child level but ends in the wrong player region is dropped for the rest of the child run (Go: its
+  ring revives the lane and searches on); the backward lanes are rooted in the region so their solutions are right by construction. The pull lane's/hub-gen's own `relayBack` posting
+  (`-relay-back-pull`) is off in Go and not ported.
+* Not ported: `-revive-root*` family (`relayPick`, `rootOf`, `relayFix`/`relaySolution` prefix repair, `-revive-root-seed`), `-relay-fa2`, `-macro-revive` posting restarts (the C# macro lane has no
+  memory-revive ring yet), `SOKSOLV_RELAY_BACK_DUMP`.
+
+## Checks
+| check | result |
+|---|---|
+| `bench/golden/relay-posts.sh`: Go `-strategy macro\|novelty -nodes 20000 -procs 1 -relay-dump` (first milestone 3000 in a scratch copy of `.reference`), 6 testdata levels x 2 lanes: all posts (order, lane/fz tag, rows incl. residual walls, move prefix) vs C# | 12/12 identical (`RelayTests.Posts_MatchGoDump`, 39 posts) |
+| `bench/relay-parity.py` stock Go (100k/200k milestones) vs C# `-parity`, `-nodes 450000`: Sasquatch_IV_50_42 novelty (5 posts incl. fz), SokHard_163_36 novelty (3), Sasquatch_VI_50_24 novelty (1; at N=230000) + 7 lane/level pairs where the lane solves before 100k (0 posts) | identical |
+| back trial end to end (known solution split in half -> B + suffix; child level solved by the C# portfolio with `RelayEndCell`; composed solution replays OK) | 3/3 levels (`RelayTests.BackTrial_*`) |
+| scheduler with a stub child process: composition, invalid child solution (retried on the doubled slice), infeasible back board retired, pause/resume gate, portfolio with relay on solves and the lane exits | pass |
+
+## Survey and demonstration (shared 4-core Xeon, load average 8-20 from other jobs: counts only, no timing claims)
+Go binary = `.reference` built at HEAD; C# = Native AOT build; both with `-mem 4000 -t 30` (13 of the 30 Go runs used the default `-mem`), the first 30 boards of the "Go solves, C# does not"
+list (`bench/relay-survey.sh`, `bench/relay-survey-summary.py`).
+* **Go**: 7/30 solved in 30 s (fa2 x3, hub-pull x2, pull x2); **relay won 0**. The relay lane ran trials on 4 boards (all hub-pull back posts; 2 of them retired as `infeasible`
+  in 0.1-0.2 s by the child's two backward lanes) and found nothing. At `-t 60` on 21 boards of the same list (Go solve time 17-130 s in the reference list): 3 solved (fa2), relay won 0, trials on 3 boards (Life#39: a hub-pull back tip then a novelty board, 2 s each, both unsolved; Sasquatch_VI_50#18; Sven_Egevad_Sharpen#123 retired as infeasible).
+  Reason: a trial needs `phi x elapsed >= 2.3 s`, i.e. >= ~18.4 s of run time, each trial is 2 s of work and a board gets its second attempt (4 s) only after another ~30 s of bank.
+* **C#**: 0/30 solved in 30 s (these boards are C#-unsolved by construction: the fa2 anytime lane and a few hub details are not ported; relay is not the cause), relay trials ran on 19/30
+  boards (Go's JSON only reports a relay trace when a trial ran or the lane stopped in time, so Go's per-board post counts for the untried boards are not known from this survey), 0 relay wins. Back trials agree with Go: on the 4 child levels
+  of SokHard_163_36 that C# posted (`SOKSOLV_RELAY_BACK_DUMP`), Go and C# both answer `infeasible` (`-relay-end`); on Sven_Egevad_Sharpen#123 both retire the hub-pull tip as infeasible.
+* **Residual children solve in both**: the 5 boards novelty posts on Sasquatch_IV_50_42 (`-relay-dump`), run as stand-alone levels with `-t 10` and no relay: Go solves 4/5 in
+  0.04-0.25 s (hub-pull/reverse), C# 4/5 in 0.05-0.12 s (reverse); the 5th (the first post) is unsolved by both. These are exactly the boards a relay trial turns into a win.
+* **A relay win end to end** (C# AOT, real child process, non-default diagnostic settings): `Sasquatch_IV_50_42`, `-no-full -no-reverse -no-pull -no-hub-pull -no-hub-gen -no-toward -no-fa2`
+  (macro + novelty + relay only), `-relay-first 3000 -relay-phi 5 -relay-unit 1`: without relay `strategy: macro`, 4.45 s; with relay the 4th trial (a `macro-fz` residual) is solved by the child's novelty
+  lane in 0.38 s and the run ends at 3.56 s with `strategy: relay`, 465 pushes, solution verified on the original level by the CLI. (With all lanes on, `pull` solves this board in < 1 s, so relay never gets to run.)
+* Cost model check: SokHard_163_36 with `-relay-phi 5` (diagnostic) spends 5.7 s of trials and the run takes 8.0 s instead of 2.3 s: the parent hold works as intended (trials are exclusive).

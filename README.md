@@ -5,7 +5,7 @@ untouched, in [`.reference/`](.reference/) (read-only) and is the correctness an
 
 The solver is a portfolio of search lanes that run in parallel on one level: `full`, `reverse`, `macro`,
 `novelty`, `pull`, `fa2`, `dive`, `factor`, `toward`, `hub-gen`, `hub-pull` and a forward/backward
-`meet` network. The `relay` lane (weight 0 in Go) is not ported yet.
+`meet` network. The `relay` lane (weight 0 in Go: child-process trials on boards posted by macro/novelty/hub-pull) is ported (`-no-relay`, docs/lanes.md).
 
 ## Build and run
 
@@ -110,5 +110,5 @@ about 10-45% lower for C#, but the two runs landed on VMs of different speed (se
 
 ## Status
 
-See [`todo.md`](todo.md). Not yet done: the `relay` lane, some toward-lane scheduling details, an arena for
+See [`todo.md`](todo.md). Not yet done: some toward-lane scheduling details, an arena for
 `macros`/`nodeMacros`. Details and negative results are in [`docs/perf.md`](docs/perf.md).

@@ -87,7 +87,7 @@ public sealed unsafe partial class FullSolver
 
     static SolveResult HubPullConfig(string[] rows, Level lv, FullOptions opt, double timeLimitSec, Stopwatch sw, int cfg, bool nodeMode)
     {
-        var pv = PullView(lv, out var roots, out var spread);
+        var pv = PullView(lv, out var roots, out var spread, opt.RelayEnd);
         var po = opt.Clone();
         po.Pull = true; po.PfOn = true; po.Penalties = false; po.MacroStage = 5; po.NodeBudget = 0; po.Net = nodeMode ? null : opt.Net; po.StallFinish = false;
         po.MacroFeatures = opt.MacroFeatures & (1 | 8 | 64 | 128);
@@ -97,6 +97,7 @@ public sealed unsafe partial class FullSolver
         using var ps = new FullSolver(pv, po) { spreadDist = spread, realPlayer = lv.Player, pullRoots = roots };
         var st = new Strata(ps, 0);
         ps.strataT = [st];
+        ps.NewRelayBack(); // exp-761 relay-back: posts the pull tree's strata tips to the relay bank
         var S = new RaceStats();
         var slots = new List<RaceSlot>();
         TowardTarget? cur = null; bool baseDone = false;
@@ -144,6 +145,7 @@ public sealed unsafe partial class FullSolver
                 if (pr.Solved) return Done(pr);
                 backDone = pr.Reason != "timeout";
                 fwdT = 0;
+                if (backDone) ps.RelayBackStep(true);
             }
             if (!ps.mStarted) return Done(new SolveResult(), "festb: backward search did not start");
             if (!Live()) break;

@@ -9,7 +9,7 @@ public sealed unsafe partial class FullSolver
     /// <summary>The pull-view solver the hub-gen lane borrows its tables from (Go festbRun1: newPullSolver + pfOn; the hub never runs the pull search itself).</summary>
     static FullSolver NewHubPull(Level lv, FullOptions opt, string[] rows, int cfg, bool meet = false)
     {
-        var pv = PullView(lv, out var roots, out var spread);
+        var pv = PullView(lv, out var roots, out var spread, opt.RelayEnd);
         var po = opt.Clone();
         po.Pull = true; po.PfOn = true; po.Penalties = false; po.MacroStage = 5; po.NodeBudget = 0; po.Net = meet ? opt.Net : null; po.StallFinish = false;
         po.MacroFeatures = opt.MacroFeatures & (1 | 8 | 64 | 128);

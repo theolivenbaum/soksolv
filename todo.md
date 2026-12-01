@@ -43,7 +43,7 @@ Dependencies in Go: `reach`, `cluster`, `diagdead`, `sidedead`, `soloracle`, `me
 - [x] reverse perf pass (docs/perf.md "reverse"): 0.46x Go CPU on testdata, 0.38x on an LTS sample (was 0.95x / 1.1x), exact parity kept, allocation-free steady state, -10..30% peak memory
 - [ ] reverse: `Match`/`Free` heuristics, Root/RootBoxes (toward/relay), `-rev-supply-inherit` validation, delta-coded node store
 - [ ] macro lane: scoped in docs/macro.md (≈7.9k executed Go lines, 35 files; `bench/macro-scope.sh`); staged port order 1–6 there. Unported experiment flags: plan-v2, plan-file, packed-festorder, diag-dead, seed/novelty (exp-192/194/195), inefficient, hf-* (toward lane), fx426/fx477 families
-- [ ] novelty, fa2 (+rooms, plan4), hub / hub-gen / hub-pull, toward, pull, dive, factor, relay
+- [ ] novelty, fa2 (+rooms, plan4), hub / hub-gen / hub-pull, toward, pull, dive, factor (all ported by now except as noted below), relay: see 'relay lane' at the end
 - [ ] Portfolio scheduler, memory governor, restarts (`main.go`, `lane.go`, `elastic_mem.go`)
 
 ## Phase 4 — Full benchmarks
@@ -115,3 +115,11 @@ Dependencies in Go: `reach`, `cluster`, `diagdead`, `sidedead`, `soloracle`, `me
 - [x] hub-gen / hub (hubgen.go generator exact vs patched Go incl. checksum of every node: 24/24 testdata, 42/42 LTS, 28/28 hard; hub lane exact in node-slice mode 24/24 x3 settings; festbAlternate; regRel pockets; owners 4/5; wall-clock default) — docs/lanes.md 'hub-gen / hub ported'
 - [x] Portfolio: hub-gen + hub-pull default on (`-no-hub-gen`, `-no-hub-pull`), `toward` lane (`-no-toward`), Go lane memory weights, pull best publishing
 - [ ] toward lane meetings, RetainFwdMail/prevTrees, elastic memory shares
+
+
+## relay lane (docs/lanes.md 'relay lane')
+- [x] relay bank + posts: macro/novelty best live board (100k, doubling), `-relay-fzset` extra posts, hub-pull strata tips (`-relay-back`), residual rows, dedupe — posts byte-identical to Go's `-relay-dump` (12/12 golden lane/level pairs + stock-milestone checks via `bench/relay-parity.py`)
+- [x] scheduler `RelayRunner` (phi/unit/slice arithmetic, ranking, memory headroom) + child-process trials (`-relay-child`, `-relay-end`, `-no-relay`), forward and back (goals = B) composition, infeasible retirement; CLI flags `-relay-trial=false`/`-no-relay`, `-relay-phi|unit|child-mem|back|fzset|fz-k|fresh-first|dump`
+- [x] parent hold during a trial (`CancelFlag.Pause`), Portfolio wiring (lane `relay`, `relay` JSON field with posts/trials), AOT child
+- [ ] not ported (off by default in Go): `-revive-root*` (re-rooted ring restarts, `relayFix` prefix repair), `-relay-fa2`, `-relay-back-pull`, `SOKSOLV_RELAY_BACK_DUMP`; macro memory-revive ring posting restarts (`-macro-revive`)
+- [ ] forward lanes in a back-trial child: revive (not drop) a lane whose solution ends in the wrong player region

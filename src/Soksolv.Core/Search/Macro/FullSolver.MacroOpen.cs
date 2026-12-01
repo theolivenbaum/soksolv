@@ -885,6 +885,7 @@ public sealed unsafe partial class FullSolver
         {
             if (MExpired()) return new SolveResult { Reason = "timeout", Nodes = expanded };
             if (opt.PublishBest != null && pull && (expanded & 127) == 0) PublishPullBest();
+            if (rback != null && pull) RelayBackPoll(); // exp-761: hub-pull's back posts
             if (opt.Net != null && (expanded & 255) == 0 && (pull ? PullMeetCheckMail() : MeetCheckMail()) is { } met) return new SolveResult { Solved = true, Solution = met, Nodes = expanded };
             if (opt.StallFinish && opt.NodeBudget == 0 && mRows != null && mStallTries < 3 && mBest > 0)
             {
@@ -912,6 +913,7 @@ public sealed unsafe partial class FullSolver
             if (bat != null && (mExpandedN & 1023) == 0 && !bat.Yield(batMe)) return new SolveResult { Reason = "stopped", Nodes = expanded };
             if ((expanded & 255) == 0 && opt.BudgetBytes > 0 && (ulong)(nodes.Bytes + mmv.Bytes + mmvScore.Bytes + maux.Bytes) + (opt.PeerBytes?.Invoke() ?? 0) > opt.BudgetBytes / (ulong)(bat?.Live() ?? 1))
                 return new SolveResult { Reason = "memory", Nodes = expanded };
+            if (opt.RelayBank != null && RelayPoster) RelayNote(id, cur); // exp-744/747: relay posts (Go relayNote)
             int pl = nodes.Player(id);
             Reach(pl, mark);
             uint st = stamp;
