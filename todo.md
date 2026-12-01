@@ -123,3 +123,7 @@ Dependencies in Go: `reach`, `cluster`, `diagdead`, `sidedead`, `soloracle`, `me
 - [x] parent hold during a trial (`CancelFlag.Pause`), Portfolio wiring (lane `relay`, `relay` JSON field with posts/trials), AOT child
 - [ ] not ported (off by default in Go): `-revive-root*` (re-rooted ring restarts, `relayFix` prefix repair), `-relay-fa2`, `-relay-back-pull`, `SOKSOLV_RELAY_BACK_DUMP`; macro memory-revive ring posting restarts (`-macro-revive`)
 - [ ] forward lanes in a back-trial child: revive (not drop) a lane whose solution ends in the wrong player region
+
+## hub-pull on big boards (Haikemono #3)
+- [x] hub-pull was already fully ported (15th fork); Haikemono #3 (79 boxes, 32x26) now covered: testdata `Haikemono_3`/`Haikemono_11` + manifest, node-slice parity vs patched Go (HubTests `HubPull_Haikemono3_NodeSlicesMatchGo`), portfolio end-to-end test (`Portfolio_SolvesHaikemono3`). AOT portfolio solves it with strategy hub-pull in 13.7-15.2 s (Go portfolio on the same machine: 18-22 s)
+- [ ] hub-pull solo (`-strategy hub-pull`) on Haikemono #3: Go wins by luck of timing (its first 250 ms pull slice is eaten by setup, pull=0..1, so the base tree aims at the pull root and the timed StallFinish wins at ~700 expansions); C# AOT sets up faster, the first slice already expands 7+ pulls, the base tree's stall finishes (100 ms private reverse search) fail. Not an algorithmic difference: node-slice parity is exact
