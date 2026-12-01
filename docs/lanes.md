@@ -463,5 +463,16 @@ without `-hf-no-drain` the pull mailbox is also drained every 256 toward expansi
 posted/confirmed/dropped: **testdata 24/24 identical at N=3000** (see todo.md for the other sizes); golden `tests/Soksolv.Tests/golden/toward_meet_6000.txt` (`TowardTests.HfMeet_MatchesGoCandidateReferencesAndMeetings`,
 written by `bench/toward-golden.py` from Go, not by hand). Meeting races between real threads (the actual portfolio) are timing dependent in Go as well; there the check is that every joined solution verifies.
 
-Not ported: the toward lane's `relayFix`/`rootOf`/`relayPick` (relay walls), elastic memory shares (`budgetP`), and the dive/fa2/hub-gen *generator* trees do not publish candidates (Go: dive only).
+
+
+**Dive perimeter meetings (needed by the toward lane on gated boards).** On Sven_1623 #829 (dive gated) Go's three winners over three runs (toward, dive, novelty at 136-143 s, all with the toward trace's
+`met` set) resolved one and the same meeting posted by the **dive** lane: the dive is a pull-view `newPullSolver` (`s.dive`), so its stored nodes fill `meet.Back`, probe `meet.Fwd`, are posted to every forward
+mailbox with their pull tails (`pullPostMeetings`) and its loop polls `pullCheckMail` every 50 ms (owner `DiveOwner = 6`; 7 backward mailboxes when the lane runs). The C# dive had none of that, so on
+this board no backward lane other than `pull` ever hit the forward perimeter: three C# runs (150/300/450 s) never solved it. Ported: `DiveAdd` -> `PullMeetAdd` (the dive publishes no candidate children, as Go),
+`PullMeetPost` after each expansion, `PullMeetCheckMail` every 50 ms, `Net`/`BackOwner = DiveOwner` for both engines of the pair (`SolveDive` clears nothing now; the CLI `-strategy dive` has no net, so its parity is unchanged),
+`MeetNet` with 7 backward mailboxes when the dive is on, and the perimeter size cap from Go's rule (`2^logSize` slots, largest with `8 << (logSize+1) <= mem/32`; `SOKSOLV_MEET_LOGSIZE` overrides it for experiments).
+Result (AOT, `-t 250 -mem 12000`, shared 4-core machine, load 1-9): Sven_1623 #829 solved in 73 s (toward; posted to forward 5, confirmed 2), 75 s (full), 68 s (toward) vs Go 141 s (toward), 136 s (dive),
+143 s (novelty); Life #39: C# 25.7 / 25.9 s (toward) vs Go 46.1 / 47.2 s (toward). Other Go `toward` winners now in testdata: Life_38 (13 s in Go), Sven_1623_826 (0.3 s), Sven_1623_827 (0.7 s).
+
+Not ported: the toward lane's `relayFix`/`rootOf`/`relayPick` (relay walls), elastic memory shares (`budgetP`), candidate publishing by the dive/fa2/hub-gen *generator* trees (Go: none either for dive; fa2/hub-gen generators have their own stores).
 

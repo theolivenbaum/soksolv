@@ -71,7 +71,8 @@ public static class Portfolio
                 // Go main.go: the perimeter caps at 2^logSize slots, the largest with 8 << (logSize+1) <= memLimit/32 (>= 2^10)
                 int logSize = 10;
                 while (logSize < 30 && (8UL << (logSize + 1)) <= po.MemBytes / 32) logSize++;
-                net = new Meet.MeetNet(Level.Parse(rows).Cells, 6, 6, logSize);
+                if (int.TryParse(Environment.GetEnvironmentVariable("SOKSOLV_MEET_LOGSIZE"), out int ls)) logSize = ls;   // experiments
+                net = new Meet.MeetNet(Level.Parse(rows).Cells, diveOn ? 7 : 6, 6, logSize);   // Go: 7 backward mailboxes when the dive lane runs (DiveOwner)
             }
             catch (InvalidDataException) { }
         }
@@ -102,7 +103,7 @@ public static class Portfolio
         if (diveOn)
             Lane("dive", () => FullSolver.SolveDive(rows, new FullOptions
             {
-                NodeBudget = po.NodeBudget, BudgetBytes = budget, Cancel = cancel, SharedClusters = shared, StallScale = timeLimitSec > 0 && timeLimitSec < 600 ? timeLimitSec / 600 : 1.0,
+                NodeBudget = po.NodeBudget, BudgetBytes = budget, Cancel = cancel, SharedClusters = shared, StallScale = timeLimitSec > 0 && timeLimitSec < 600 ? timeLimitSec / 600 : 1.0, Net = net,
             }, timeLimitSec));
         if (reverseOn)
         {
