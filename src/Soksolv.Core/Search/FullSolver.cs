@@ -59,6 +59,14 @@ public sealed class FullOptions
     public bool HubGenOnly;
     /// <summary>Go RetargetReuse (exp-299, default on): a toward tree retargeted to a new target board keeps its stored nodes (active graph reuse).</summary>
     public bool RetargetReuse = true;
+    /// <summary>Go RetainFwdMail (exp-288, default on): the toward lane keeps its earlier trees (compacted) to resolve meetings.</summary>
+    public bool RetainFwdMail = true;
+    /// <summary>hf with meetings: called with the toward search's periodic mail check; completes meetings posted to the finished pull tree (Go: hf's 5 ms drain goroutine).</summary>
+    public Func<string?>? MeetDrain;
+    /// <summary>hf with meetings, deterministic mode: no drain during the toward phase (only the final one), as the patched Go reference.</summary>
+    public bool HfNoDrain;
+    /// <summary>hf runs with the meeting network (Go default; -no-meet turns it off).</summary>
+    public bool HfMeet;
     /// <summary>Bytes held by the lane's other trees (Go peerTracked): they count against BudgetBytes.</summary>
     public Func<ulong>? PeerBytes;
     /// <summary>Novelty lane (Go solver.novelty = 100): at most this many novel moves per opened node cost nothing (0: off).</summary>
@@ -181,6 +189,7 @@ public sealed unsafe partial class FullSolver : IDisposable
         nodes.Dispose(); mv.Dispose(); opened.Dispose(); heap.Dispose();
         if (buckets != null) foreach (var b in buckets) b?.Dispose();
         System.Runtime.InteropServices.NativeMemory.Free(ckey);
+        candRefs?.Dispose(); candRefs = null;
     }
 
     // ---- static analysis ------------------------------------------------------------------------------------

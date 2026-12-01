@@ -126,7 +126,7 @@ public sealed unsafe partial class FullSolver
         var res = MacroSearch(timeLimitSec, sw);
         res.TimeMs = sw.Elapsed.TotalMilliseconds;
         res.Stats = stats; stats.Stored = nodes.Count;
-        res.PeakBytes = (long)(nodes.Bytes + mmv.Bytes + mmvScore.Bytes + maux.Bytes);
+        res.PeakBytes = (long)(nodes.Bytes + mmv.Bytes + mmvScore.Bytes + maux.Bytes + CandRefBytes);
         MacroReport(res);
         if (Prof.On) { Prof.Names[0] = "pushDead"; Prof.Names[1] = "roomConn"; Prof.Names[2] = "hotAfter"; Prof.Names[3] = "moveAccess"; Prof.Names[4] = "regions"; Prof.Names[5] = "piCorral+setup"; Prof.Names[11] = "apply:deadzone"; Prof.Names[12] = "apply:cluster"; Prof.Names[6] = "pd:freeze2x2"; Prof.Names[7] = "pd:goalarea"; Prof.Names[10] = "pd:pair"; Prof.Names[14] = "pd:sidedead"; Prof.Names[8] = "MOpen"; Prof.Names[9] = "MApply"; Prof.Names[24] = "displacement"; Prof.Names[25] = "boxSearch(all)"; Prof.Names[26] = "hotCounts"; Prof.Names[27] = "roomConn+oop"; Prof.Report(res.TimeMs); Console.Error.WriteLine($"pairs tried {stats.PairsTried} dead {stats.PairsDead}"); if (dz != null) Console.Error.WriteLine($"dz: calls {dz.Calls} corrals {dz.Corrals} searches {dz.Searches} states {dz.States} pfloods {dz.PFloods} cfloods {dz.CFloods} escCalls {dz.EscCalls} escPasses {dz.EscPasses} cacheHits {dz.CacheHits} opened {dz.Opened} matching {dz.MatchingDead}"); }
         return res;

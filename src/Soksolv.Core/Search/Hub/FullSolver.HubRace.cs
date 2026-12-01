@@ -32,7 +32,7 @@ public sealed unsafe partial class FullSolver
     internal static void RaceSharedMark(ulong k, float frac) { lock (raceShared) { raceShared.TryGetValue(k, out var rec); raceShared[k] = (rec.tries + 1, Math.Max(rec.best, frac)); } }
     internal static void ResetRaceShared() { lock (raceShared) raceShared.Clear(); }
 
-    ulong RaceBytes => (ulong)(nodes.Bytes + mmv.Bytes + mmvScore.Bytes + maux.Bytes);
+    ulong RaceBytes => (ulong)(nodes.Bytes + mmv.Bytes + mmvScore.Bytes + maux.Bytes + CandRefBytes);
     internal long ExpandedN => mExpandedN;
     internal bool MemFull => mMemFull;
 

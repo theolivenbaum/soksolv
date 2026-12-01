@@ -376,7 +376,7 @@ public sealed unsafe partial class FullSolver
     {
         SetTarget(target.Boxes); tgtFull = target;
         mCancelled = false; mReopen = -1; mLastImproveMs = clock.ElapsedMilliseconds; mStallTries = 0;
-        meetPending.Clear();
+        meetPending.Clear(); pendCands.Clear();
         mBest = -1; mNext = 0; mTurn = 0;
         mcells.Clear(); mcellIDs.Clear(); mqueues.Clear();
         mmv.Clear(); mmvScore.Clear(); mmvNp.Clear(); medges.Clear(); mNovWords.Clear(); mNovT0.Clear(); mNovT1.Clear(); mRevWords.Clear();
@@ -527,13 +527,14 @@ public sealed unsafe partial class FullSolver
         try { lv = Level.Parse(rows, opt.CloseHoles); }
         catch (InvalidDataException e) { return new SolveResult { Reason = e.Message }; }
         var sw = System.Diagnostics.Stopwatch.StartNew();
+        MeetNet? net = opt.HfMeet ? new MeetNet(lv.Cells, 6, 6) : null;
         // phase 1: backward search
         var pv = PullView(lv, out var roots, out var spread);
         var po = opt.Clone();
-        po.Pull = true; po.Penalties = false; po.MacroStage = 5; po.NodeBudget = pullNodes; po.Net = null;
+        po.Pull = true; po.Penalties = false; po.MacroStage = 5; po.NodeBudget = pullNodes; po.Net = net; po.BackOwner = PullOwner;
         po.MacroFeatures = opt.MacroFeatures & (1 | 8 | 64 | 128);
         TowardTarget? target; int pullStored;
-        using (var ps = new FullSolver(pv, po) { spreadDist = spread, realPlayer = lv.Player, pullRoots = roots })
+        using var ps = new FullSolver(pv, po) { spreadDist = spread, realPlayer = lv.Player, pullRoots = roots };   // alive through the toward phase: meetings posted to it are drained
         {
             var pr = ps.RunMacro(timeLimitSec);
             if (pr.Solved) return pr;
@@ -545,7 +546,7 @@ public sealed unsafe partial class FullSolver
         foreach (int b in target.Boxes) if (Array.IndexOf(lv.Boxes, b) >= 0) onStart++;
         // phase 2: toward
         var to = opt.Clone();
-        to.Pull = false; to.NodeBudget = total - pullNodes; to.Net = null; to.MacroAlt = false; to.StallFinish = false; to.Novelty = 0;
+        to.Pull = false; to.NodeBudget = total - pullNodes; to.Net = net; to.MeetOwner = 2; to.MeetDrain = net != null && !opt.HfNoDrain ? () => { var j = ps.PullMeetCheckMail(); return j != null && Verifier.Check(rows, j) == null ? j : null; } : null; to.MacroAlt = false; to.StallFinish = false; to.Novelty = 0;
         to.MacroFeatures = opt.MacroFeatures & ~(1 << 5); // no plan4
         double left = timeLimitSec > 0 ? Math.Max(0.001, timeLimitSec - sw.Elapsed.TotalSeconds) : 0;
         using var s = new FullSolver(lv, to) { mRows = rows };
@@ -559,6 +560,14 @@ public sealed unsafe partial class FullSolver
         else r = s.RunMacro(left);
         r.TimeMs = sw.Elapsed.TotalMilliseconds;
         r.Fingerprint = $"pull_stored={pullStored} toward_stored={s.nodes.Count} target_on_start={onStart} target_tail={target.Tail.Length}";
+        if (net != null)
+        {
+            // the pull tree's mailbox is drained once more after the toward phase (Go: final ps.pullCheckMail)
+            string? joined = ps.PullMeetCheckMail();
+            if (joined != null && Verifier.Check(rows, joined) != null) joined = null;
+            if (joined != null && !r.Solved) r = new SolveResult { Solved = true, Solution = joined, Nodes = r.Nodes, TimeMs = r.TimeMs, Fingerprint = r.Fingerprint };
+            r.Fingerprint += $" pull_refs={ps.CandRefFingerprint().Replace("/", " pull_refsum=")} tow_refs={s.CandRefFingerprint().Replace("/", " tow_refsum=")} tow_meet_posted={s.MeetPostedN} pull_meet_posted={ps.MeetPostedN} back_posted={net.Back.Posted} back_confirmed={net.Back.Confirmed} back_dropped={net.Back.Dropped} fwd_posted={net.Fwd.Posted} fwd_confirmed={net.Fwd.Confirmed}";
+        }
         if (!r.Solved && r.Reason is "timeout" or "") r.Reason = "hf ended";
         return r;
     }

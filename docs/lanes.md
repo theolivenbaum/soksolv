@@ -129,7 +129,7 @@ the hub family). Estimate ~1.5k Go lines; it is the first thing to port once the
 * Tests: `MeetTests.cs` (key order independence, add/has/growth, mailbox cap/drop, `Complete`, portfolio with meetings solves+verifies).
 * **Not exact Go parity:** meetings are timing dependent in Go as well (threads), so no node-count parity exists; the check is that
   every meeting yields a verified solution and that the lane parities (`-nodes` mode, no net) are unchanged (they are: tests green).
-* Not ported from the Go meeting protocol: candidate references for lazily generated children (`pendCands`/`refGet`/`reconstructRef`,
+* Not ported at the time (done since, see 'toward lane: meetings via candidate references' at the end): candidate references for lazily generated children (`pendCands`/`refGet`/`reconstructRef`,
   exp-659), `RetainFwdMail` previous-tree mail, `Best` target publishing (`publishPullBest`/`StoreBest`; the table slot exists in `MeetNet.Best`).
 
 ## Done: diagonal-chain deadlocks (`Search/DiagDead.cs`)
@@ -413,7 +413,7 @@ budget, forward trees count the generator and the other context against `BudgetB
 (reverse 3, full 3, every other lane 1). `toward` = `SolveTowardLane` (Go main.go "toward": waits for the pull lane's published best state — `FullOptions.PublishBest`, Go `publishPullBest`, at most
 every 100 ms — builds a target-mode macro engine, retargets (`RetargetTo`, tree <= 16384 nodes) after a doubling minimum slice 500 ms << (runs-1) when a newer target exists). Meetings: the hub lanes'
 forward trees probe/post on `Net` (`MeetOwner` 4 = hub-gen, 5 = hub-pull; `MeetNet` has 6 mailboxes), hub-pull's pull tree and `festbAlternate`'s pull tree add to `Net.Back` (`BackOwner` 5 / 4) and
-complete meetings between forward slices (`PullDrain`; Go: a drain goroutine). The toward lane itself does not meet (Go does) and `RetainFwdMail`/`prevTrees` are not ported.
+complete meetings between forward slices (`PullDrain`; Go: a drain goroutine). (The toward lane meets and keeps `RetainFwdMail` previous trees since the 17th fork, see the last section.)
 
 **Not ported / known gaps.** The generator-only config of the lane never runs the pull search (as Go); `-hub-inject`, `relayBack`, the idle-ring record keeping (`hubRec`, trace extras), `RetainFwdMail`
 (mail-only), elastic memory (`budgetP` shares by lane), the toward lane's meetings and `towardStop` mid-slice polling (here: 50 ms slices).
@@ -437,3 +437,31 @@ complete meetings between forward slices (`PullDrain`; Go: a drain goroutine). T
   (C# solved Sasquatch_50 #30 3/3, #39 1/3, Sasquatch_VII_50 #38 3/3 where Go did not; Go solved Sasquatch_VII_50 #27 3/3 where C# did not — scheduling-sensitive levels).
   Time per solved level is higher in C# on the quick levels (JIT start ~0.1-0.5 s; e.g. SokEvo_107_55 0.28 s vs 0.40 s) and comparable on the slow ones (Holland_81_43 3.5 s vs 4.5 s).
   Peak memory (reported tree bytes): Holland_81_43 38 vs 27 MB, Grigr2002_40_24 26.5 vs 25.6 MB.
+
+## toward lane: meetings via candidate references, retained trees (17th fork)
+
+The portfolio `toward` lane (`SolveTowardLane`, ported in the 16th fork) did not meet: it only stored nodes in the perimeter. Go publishes **every alive candidate child**
+a macro engine generates (`DensePerimeter` + `CleanPerimeter`, exp-179/288, both default on) into the searcher's perimeter together with a reference
+(`publishCandidate`, `fess_pull.go`): `key -> (parent node, box index, target cell, final push side)` in a flat open-addressing table (`refPut`, first reference wins), so a
+meeting on a child that was **never stored** resolves by replaying the box macro from the parent. That is what lets the forward toward tree and the live pull tree
+meet through the (large) set of generated-but-unstored states, and it is what solved Life #39 / Sven_1623 #829 in Go. Ported:
+
+* `Search/Meet/CandRefs.cs`: the reference table (native memory, no GC heap; key words/pack layout as Go's `packRef`). `Search/Meet/FullSolver.CandMeet.cs`: `PublishCandidate`
+  (called from `MVisit` for every alive candidate when the search has a net and is not re-opening a window; key computed incrementally from the parent's box-key xor + moved box + `mCandNP`),
+  `CandPrefix` (= Go `reconstructRef`: parent's prefix + the box macro, forward trees) and `CandTail` (= Go `candTail`: macro reversed + the parent's tail, pull trees).
+* Forward trees (`macro`, `novelty`, `toward`, hub forward trees): `pendCands` -> `MeetPost` after the pending node hits (Go order), `MeetCheckMail` resolves a posted state that is not stored through `refGet`.
+  Pull trees: `PullMeetPost` posts candidate hits first (Go order), `PullMeetCheckMail` resolves unstored states through `candTail` (`pullResolve`).
+* `RetainFwdMail` (exp-288): when the toward lane starts a fresh tree instead of reusing the old one (tree > 16384 nodes, memory-full, other box count) the old tree is compacted
+  (`CompactForMail` = Go `compactForMail`: drops move arenas, frontier, scores; keeps the node store and the references) and kept (at most 4); the new tree resolves received meetings against
+  them as well (`ResolveMailRetained`); their bytes count against the lane budget (`PeerBytes`). `FullOptions.RetainFwdMail`.
+* The reference table's bytes are charged to the tree's tracked memory (`CandRefBytes`).
+
+**Parity (exact, deterministic): `hf` with meetings.** Go's `hf` runs the toward search with the meeting network on and a drain goroutine (races the toward search, so not reproducible). The patched
+Go copy `bench/toward-ref/build.sh` (`SOKSOLV_HF_NODRAIN=1`) disables the goroutine and drains the pull mailbox once after the toward phase, printing both trees' candidate-reference tables (count +
+order-independent checksum of every key/reference pair), the number of meetings the toward tree posted and the perimeter counters. C#: `-strategy hf -hf-no-drain` (meetings are on unless `-no-meet`;
+without `-hf-no-drain` the pull mailbox is also drained every 256 toward expansions). `bench/toward-parity.py "" "" N [list]` compares solved, expanded, pushes, pull/toward stored, ref counts and checksums,
+posted/confirmed/dropped: **testdata 24/24 identical at N=3000** (see todo.md for the other sizes); golden `tests/Soksolv.Tests/golden/toward_meet_6000.txt` (`TowardTests.HfMeet_MatchesGoCandidateReferencesAndMeetings`,
+written by `bench/toward-golden.py` from Go, not by hand). Meeting races between real threads (the actual portfolio) are timing dependent in Go as well; there the check is that every joined solution verifies.
+
+Not ported: the toward lane's `relayFix`/`rootOf`/`relayPick` (relay walls), elastic memory shares (`budgetP`), and the dive/fa2/hub-gen *generator* trees do not publish candidates (Go: dive only).
+

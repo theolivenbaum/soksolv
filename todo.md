@@ -114,4 +114,5 @@ Dependencies in Go: `reach`, `cluster`, `diagdead`, `sidedead`, `soloracle`, `me
 - [x] retarget reuse (RetargetTo, reuse branch of add/open), deferReopen/resumeWindow in the macro engine; Portfolio `-hub-pull` lane (opt-in)
 - [x] hub-gen / hub (hubgen.go generator exact vs patched Go incl. checksum of every node: 24/24 testdata, 42/42 LTS, 28/28 hard; hub lane exact in node-slice mode 24/24 x3 settings; festbAlternate; regRel pockets; owners 4/5; wall-clock default) — docs/lanes.md 'hub-gen / hub ported'
 - [x] Portfolio: hub-gen + hub-pull default on (`-no-hub-gen`, `-no-hub-pull`), `toward` lane (`-no-toward`), Go lane memory weights, pull best publishing
-- [ ] toward lane meetings, RetainFwdMail/prevTrees, elastic memory shares
+- [x] toward lane meetings: dense perimeter (every generated candidate child published with a reference, `CandRefs`/`PublishCandidate`/`CandPrefix`/`CandTail`), RetainFwdMail/prevTrees (`CompactForMail`), `hf` with meetings (`-hf-no-drain`) exact vs patched Go (`bench/toward-ref`, `bench/toward-parity.py`); Life #39 solved by `toward` — docs/lanes.md 'toward lane: meetings via candidate references'
+- [ ] elastic memory shares (`budgetP`), toward lane relay (`rootOf`/`relayFix`), dive/fa2 candidate publishing

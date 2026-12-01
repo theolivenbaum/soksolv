@@ -66,7 +66,14 @@ public static class Portfolio
         Meet.MeetNet? net = null;
         if (po.Meet && (reverseOn || po.Pull) && (po.Full || po.Macro || po.Novelty))
         {
-            try { net = new Meet.MeetNet(Level.Parse(rows).Cells, 6, 6); } catch (InvalidDataException) { }
+            try
+            {
+                // Go main.go: the perimeter caps at 2^logSize slots, the largest with 8 << (logSize+1) <= memLimit/32 (>= 2^10)
+                int logSize = 10;
+                while (logSize < 30 && (8UL << (logSize + 1)) <= po.MemBytes / 32) logSize++;
+                net = new Meet.MeetNet(Level.Parse(rows).Cells, 6, 6, logSize);
+            }
+            catch (InvalidDataException) { }
         }
 
         void Lane(string name, Func<SolveResult> run)
