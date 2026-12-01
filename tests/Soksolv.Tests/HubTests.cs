@@ -233,6 +233,37 @@ public class PfFestTests
         finally { ClusterChecker.AStar = a; ClusterChecker.SkipCapped = k; }
     }
 
+    // OTS Haikemono #3 (79 boxes on 32x26; Go's portfolio wins it with hub-pull in ~8-20 s): node-slice parity on the big board. Goldens from the patched Go
+    // reference (bench/hub-ref/build.sh, SOKSOLV_NODESLICES=K, -strategy hub-pull -procs 1 -nodes N -no-meet -lane-revive=false): HUBRACE counters. Both are unsolved:
+    // the base tree needs the timed StallFinish to win, and node-slice runs never stall-finish.
+    [Theory]
+    [InlineData(1, 3000, "pull=1 base=4096 trials=0 fwd=0 strata=1 added=1 reached=0 ext=0 retries=0 shared=0 baseRuns=1")]
+    [InlineData(100, 800, "pull=100 base=4096 trials=0 fwd=0 strata=32 added=32 reached=0 ext=0 retries=0 shared=0 baseRuns=1")]
+    public void HubPull_Haikemono3_NodeSlicesMatchGo(int slice, int nodes, string fingerprint)
+    {
+        bool a = ClusterChecker.AStar, k = ClusterChecker.SkipCapped;
+        ClusterChecker.AStar = false; ClusterChecker.SkipCapped = false;
+        try
+        {
+            var rows = TestData.Rows("Haikemono_3");
+            var o = new FullOptions { NodeBudget = nodes, HubNodeSlices = slice, SharedClusters = new ClusterTable(16), SharedPenalties = new ClusterTable(16) };
+            var r = FullSolver.SolveHubPull(rows, o, 0);
+            Assert.False(r.Solved);
+            Assert.Equal(fingerprint, r.Fingerprint);
+        }
+        finally { ClusterChecker.AStar = a; ClusterChecker.SkipCapped = k; }
+    }
+
+    // End to end: the portfolio solves Haikemono #3 (Go: hub-pull wins) and the solution replays on the original level.
+    [Fact]
+    public void Portfolio_SolvesHaikemono3()
+    {
+        var rows = TestData.Rows("Haikemono_3");
+        var r = Portfolio.Solve(rows, new PortfolioOptions { MemBytes = 8192UL << 20 }, 90);
+        Assert.True(r.Solved, r.Reason);
+        Assert.Null(Verifier.CheckSolution(rows, r.Solution));
+    }
+
     // Wall-clock slicing (the default): the lane solves and every solution replays.
     [Theory]
     [InlineData("Microban_155_31")]

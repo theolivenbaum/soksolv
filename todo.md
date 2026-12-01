@@ -115,3 +115,7 @@ Dependencies in Go: `reach`, `cluster`, `diagdead`, `sidedead`, `soloracle`, `me
 - [x] hub-gen / hub (hubgen.go generator exact vs patched Go incl. checksum of every node: 24/24 testdata, 42/42 LTS, 28/28 hard; hub lane exact in node-slice mode 24/24 x3 settings; festbAlternate; regRel pockets; owners 4/5; wall-clock default) — docs/lanes.md 'hub-gen / hub ported'
 - [x] Portfolio: hub-gen + hub-pull default on (`-no-hub-gen`, `-no-hub-pull`), `toward` lane (`-no-toward`), Go lane memory weights, pull best publishing
 - [ ] toward lane meetings, RetainFwdMail/prevTrees, elastic memory shares
+
+## hub-pull on big boards (Haikemono #3)
+- [x] hub-pull was already fully ported (15th fork); Haikemono #3 (79 boxes, 32x26) now covered: testdata `Haikemono_3`/`Haikemono_11` + manifest, node-slice parity vs patched Go (HubTests `HubPull_Haikemono3_NodeSlicesMatchGo`), portfolio end-to-end test (`Portfolio_SolvesHaikemono3`). AOT portfolio solves it with strategy hub-pull in 13.7-15.2 s (Go portfolio on the same machine: 18-22 s)
+- [ ] hub-pull solo (`-strategy hub-pull`) on Haikemono #3: Go wins by luck of timing (its first 250 ms pull slice is eaten by setup, pull=0..1, so the base tree aims at the pull root and the timed StallFinish wins at ~700 expansions); C# AOT sets up faster, the first slice already expands 7+ pulls, the base tree's stall finishes (100 ms private reverse search) fail. Not an algorithmic difference: node-slice parity is exact
