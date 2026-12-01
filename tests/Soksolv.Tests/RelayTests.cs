@@ -38,7 +38,7 @@ public class RelayTests
             var opt = new FullOptions { NodeBudget = 20000, SharedClusters = new ClusterTable(16), SharedPenalties = new ClusterTable(16), SharedDeadZone = new Search.DeadZone.DeadZoneTable(18), RelayBank = bank, RelayLane = lane };
             if (lane == "macro") FullSolver.SolveMacroLane(rows, opt, 0); else FullSolver.SolveNovelty(rows, opt, 0);
             string dir = Path.Combine(TestPaths.Root, "tests", "Soksolv.Tests", "golden", "relay", level + "." + lane);
-            var paths = Directory.GetFiles(dir, "*.path").OrderBy(x => x, StringComparer.Ordinal).ToArray();
+            var paths = !Directory.Exists(dir) ? Array.Empty<string>() : Directory.GetFiles(dir, "*.path").OrderBy(x => x, StringComparer.Ordinal).ToArray();
             Assert.Equal(paths.Length, bank.Boards.Count);
             for (int i = 0; i < paths.Length; i++)
             {
