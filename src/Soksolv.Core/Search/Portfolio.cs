@@ -130,7 +130,7 @@ public static class Portfolio
         if (reverseOn)
         {
             var ro = ReverseRunner.Config(2, po.RevSupply);
-            ro.NodeBudget = po.NodeBudget; ro.BudgetBytes = budget3; ro.MemLimitBytes = po.MemBytes; ro.Cancel = cancel; ro.Net = net; ro.BackOwner = 0;
+            ro.NodeBudget = po.NodeBudget; ro.PhaseCap = po.NodeBudget == 0; ro.BudgetBytes = budget3; ro.MemLimitBytes = po.MemBytes; ro.Cancel = cancel; ro.Net = net; ro.BackOwner = 0;
             Lane("reverse", () => ReverseRunner.Solve(rows, ro, timeLimitSec));
         }
         if (po.Macro)

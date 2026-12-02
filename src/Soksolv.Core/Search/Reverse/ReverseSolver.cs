@@ -9,6 +9,7 @@ namespace Soksolv.Search.Reverse;
 /// <summary>Reverse-lane configuration (port of Go reverse.Lane for the default portfolio configuration).</summary>
 public sealed class RevOptions
 {
+    public bool PhaseCap;         // portfolio: restart a phase after a time cap (see ReverseRunner)
     public int Phase;             // perturbation phase (restarts after a memory fill)
     public bool Cells = true;     // FESS-style cell scheduling
     public bool Novelty, Types, Walks;

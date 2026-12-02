@@ -42,7 +42,10 @@ public static class ReverseRunner
             using (var s = new ReverseSolver(lv, o))
             {
                 double left = timeLimitSec > 0 ? Math.Max(0.001, timeLimitSec - sw.Elapsed.TotalSeconds) : 0;
-                double ph = ExpPhaseSec * (phase == 0 ? ExpPhase0Mult : 1);
+                // phase time cap: Go's memory governor restarts a stuck phase early (GC overhead shrinks every budget); with unmanaged
+                // arenas the budget never fills, so cap the phase by time instead (portfolio only, scaled like Go's stall-scale: t/6 for phase 0, t/24 later)
+                double ph = ExpPhaseSec > 0 ? ExpPhaseSec * (phase == 0 ? ExpPhase0Mult : 1)
+                    : template.PhaseCap && timeLimitSec > 0 ? Math.Max(5, timeLimitSec / (phase == 0 ? 6 : 24)) : 0;
                 if (ph > 0 && (left == 0 || ph < left)) { r = s.Run(ph); if (r.Reason == "timeout") r.Reason = "memory"; }
                 else r = s.Run(left);
             }
