@@ -14,6 +14,12 @@ public static class ReverseRunner
         return o;
     }
 
+    static double EnvD(string n) => double.TryParse(Environment.GetEnvironmentVariable(n), out var v) ? v : 0;
+    static readonly bool ExpP0Lanes1 = EnvD("SOKSOLV_REV_P0LANES1") > 0;   // experiment knobs (reverse restart policy study)
+    static readonly int ExpCapMb = (int)EnvD("SOKSOLV_REV_CAP_MB");
+    static readonly double ExpPhaseSec = EnvD("SOKSOLV_REV_PHASE_SEC");
+    static readonly double ExpPhase0Mult = Math.Max(1, EnvD("SOKSOLV_REV_PHASE0_MULT"));
+
     public static SolveResult Solve(string[] rows, RevOptions template, double timeLimitSec, Action<RevOptions>? tweak = null)
     {
         var sw = Stopwatch.StartNew();
@@ -29,12 +35,16 @@ public static class ReverseRunner
             var o = Clone(template); o.Phase = phase; o.CellsAfterSec = cellsAfter;
             if (Relay.RelayAmbient.End is { } rend && rend.Matches(lv)) o.RootCell = rend.Cell + 1; // exp-761 back-trial child: only the suffix's player region is a root
             tweak?.Invoke(o);
+            if (ExpP0Lanes1 && phase == 0) { o.Novelty = false; o.Types = false; o.Walks = false; o.Connected = false; }
+            if (ExpCapMb > 0 && (o.BudgetBytes == 0 || o.BudgetBytes > (ulong)ExpCapMb << 20)) o.BudgetBytes = (ulong)ExpCapMb << 20;
             long begun = sw.ElapsedMilliseconds;
             SolveResult r;
             using (var s = new ReverseSolver(lv, o))
             {
                 double left = timeLimitSec > 0 ? Math.Max(0.001, timeLimitSec - sw.Elapsed.TotalSeconds) : 0;
-                r = s.Run(left);
+                double ph = ExpPhaseSec * (phase == 0 ? ExpPhase0Mult : 1);
+                if (ph > 0 && (left == 0 || ph < left)) { r = s.Run(ph); if (r.Reason == "timeout") r.Reason = "memory"; }
+                else r = s.Run(left);
             }
             nodes += r.Nodes; r.Nodes = nodes;
             double remaining = timeLimitSec > 0 ? timeLimitSec - sw.Elapsed.TotalSeconds : double.MaxValue;
